@@ -30,8 +30,8 @@ import java.security.MessageDigest
  * Update-Funktion die neue APK direkt an KingInstaller.
  */
 object TtInstall {
-    const val GUIDE_URL = "https://github.com/tbreitha/jellyfin-tuner-tags/blob/android-aa/ANDROID-AUTO.md"
-    private const val RELEASES_URL = "https://api.github.com/repos/tbreitha/jellyfin-tuner-tags/releases?per_page=40"
+    const val GUIDE_URL = "https://github.com/tbreitha/watchify-aa/blob/main/ANDROID-AUTO.md"
+    private const val RELEASES_URL = "https://api.github.com/repos/tbreitha/watchify-aa/releases?per_page=40"
     private const val PLAY_STORE = "com.android.vending"
     private const val SHELL = "com.android.shell"
     private const val KING_INSTALLER = "com.example.kinginstaller"

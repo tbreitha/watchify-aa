@@ -1,6 +1,6 @@
 # Watchify (früher Moviefy bzw. Jellyfin AA) in Android Auto – Installation, damit die App im Auto erscheint
 
-Watchify (die Handy-App aus dem Zweig `android-aa`, früher „Moviefy“ bzw. „Jellyfin AA“) bringt zwei Einträge für Android Auto mit: **„Watchify“** (Projektions-App, geteilter Bildschirm neben Maps; früher „Live TV + Karte“) und **„Watchify Vollbild“** (Car-App-Bibliothek; früher „Live TV Vollbild“). Den Eintrag, den man nicht braucht, kann man unter *Launcher anpassen* ausblenden. Beide erscheinen im Auto **nur**, wenn Android Auto der Installation vertraut. Dieses Dokument erklärt, warum, und wie man die App so installiert, dass sie mit **jeder** Verbindung angezeigt wird: per Kabel, mit beliebigen Wireless-Adaptern oder mit dem kabellosen Android Auto des Autos.
+Watchify (die Handy- und Android-Auto-App aus diesem Repo, früher „Moviefy“ bzw. „Jellyfin AA“) bringt zwei Einträge für Android Auto mit: **„Watchify“** (Projektions-App, geteilter Bildschirm neben Maps; früher „Live TV + Karte“) und **„Watchify Vollbild“** (Car-App-Bibliothek; früher „Live TV Vollbild“). Den Eintrag, den man nicht braucht, kann man unter *Launcher anpassen* ausblenden. Beide erscheinen im Auto **nur**, wenn Android Auto der Installation vertraut. Dieses Dokument erklärt, warum, und wie man die App so installiert, dass sie mit **jeder** Verbindung angezeigt wird: per Kabel, mit beliebigen Wireless-Adaptern oder mit dem kabellosen Android Auto des Autos.
 
 ## Kurzfassung
 
@@ -40,7 +40,7 @@ Nach jedem Neustart des Handys muss [Shizuku-Next](https://github.com/rushiranpi
 
 1. [KingInstaller](https://github.com/fcaronte/KingInstaller) installieren und ihm in [Shizuku-Next](https://github.com/rushiranpise/Shizuku-Next) die Berechtigung erteilen.
 2. Falls Watchify (bzw. Moviefy oder Jellyfin AA) schon installiert ist: zuerst unter *Einstellungen → Android Auto → Einstellungen exportieren* sichern (ab aa.19), dann **deinstallieren**, damit die Neuinstallation einen frischen Installationseintrag bekommt. Nach der Neuinstallation mit *Einstellungen importieren* zurückholen (TV-Listen (M3U), Favoriten, Fahrt-Sperre, Ton-Versatz). Die Server-Anmeldung wird nicht gesichert.
-3. `jellyfin-AA-<version>.apk` (der Dateiname bleibt wegen der Update-Funktion so) mit [KingInstaller](https://github.com/fcaronte/KingInstaller) installieren: zuerst die klassische Methode, sonst mit dem Schalter **„Shizuku Trick“**.
+3. `Watchify-<version>.apk` aus den [Releases](https://github.com/tbreitha/watchify-aa/releases) mit [KingInstaller](https://github.com/fcaronte/KingInstaller) installieren: zuerst die klassische Methode, sonst mit dem Schalter **„Shizuku Trick“**.
 4. Ab aa.19 zeigt die App den Installationsweg selbst an: *Einstellungen → Android Auto → Installation für Android Auto* („✓ Richtig installiert“ bzw. „⚠ Normal installiert“). Ist sie falsch installiert, warnt sie zusätzlich einmal beim Start.
 5. In Android Auto unter **Launcher anpassen** prüfen, dass „Watchify“ (und bei Bedarf „Watchify Vollbild“) eingeschaltet ist.
 
