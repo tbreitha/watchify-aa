@@ -193,7 +193,7 @@ class TtLiveController(private val context: Context, private val where: String) 
         val fav = recent.firstOrNull()?.takeIf { it.isM3u } ?: return
         Timber.w("VLC-Absturz (%s) – %s läuft wieder an", exit.description, fav.name)
         scope.launch { TtCrashReport.info(api, where, "VLC-Absturz: ${exit.description}\nSender: ${fav.name} (${fav.list})") }
-        playFav(fav, recent.filter { it.isM3u }, fav.list ?: "Zuletzt gesehen")
+        playFav(fav, recent.filter { it.isM3u }, fav.list ?: "Zuletzt gesehen", ownList = true)
     }
 
     fun release() {
@@ -463,7 +463,10 @@ class TtLiveController(private val context: Context, private val where: String) 
         fastJob?.cancel()
         stopped = false
         cancelRetry(channel.url)
-        TtFavorites.played(context, channel.asFav(listName))
+        directRequested = channel.url
+        // aus den Favoriten gestartet: im Verlauf die eigentliche Liste des Senders merken, nicht „Favoriten“
+        val origin = favOrigins[channel.url]?.takeIf { listName == favGroup } ?: listName
+        TtFavorites.played(context, channel.asFav(origin))
         if (youtubeActive) {
             youtubeActive = false
             renderer.setYouTube(null)
@@ -627,9 +630,9 @@ class TtLiveController(private val context: Context, private val where: String) 
     /** Eintrag für den laufenden Sender (Jellyfin oder M3U); null bei Mediathek/YouTube/gestoppt. */
     fun currentFav(): TtFav? {
         if (youtubeActive || stopped || mediaActive) return null
-        autoPlayer.direct?.let { return it.asFav(m3uName) }
+        autoPlayer.direct?.let { d -> return d.asFav(favOrigins[d.url]?.takeIf { m3uName == favGroup } ?: m3uName) }
         val c = autoPlayer.current ?: return null
-        return c.asFav(tv?.logoUrl(c))
+        return c.asFav(tv?.logoUrl(c), tv?.let { tagOf(it, c) })
     }
 
     fun isFavorite(fav: TtFav): Boolean = TtFavorites.isFavorite(context, fav)
@@ -655,21 +658,78 @@ class TtLiveController(private val context: Context, private val where: String) 
         }
     }
 
-    /** Favorit/Verlaufseintrag abspielen; M3U-Sender schalten mit Kanal +/− innerhalb von [group]. */
-    fun playFav(fav: TtFav, group: List<TtFav>, groupName: String) {
+    // Favoriten als Senderliste: Name der Gruppe und die eigentliche Liste je Sender (für Verlauf und Favoriten)
+    private var favGroup: String? = null
+    private var favOrigins: Map<String, String> = emptyMap()
+
+    // zuletzt angeforderter M3U-Sender (bei eingebauten Listen läuft er erst, wenn die Stream-Adresse da ist)
+    private var directRequested: String? = null
+
+    /**
+     * Favorit/Verlaufseintrag abspielen. Favoriten: M3U-Sender schalten mit Kanal +/− innerhalb der Favoriten.
+     * Zuletzt gesehen ([ownList]): der Sender läuft in seiner eigenen Liste (TV-Liste, Kategorie von Pluto TV usw.
+     * bzw. Jellyfin-Senderliste) – Senderliste und Kanal +/− wie beim Start aus dieser Liste.
+     */
+    fun playFav(fav: TtFav, group: List<TtFav>, groupName: String, ownList: Boolean = false) {
         if (fav.isM3u) {
-            val channels = group.filter { it.isM3u }.map { it.asM3u() }
-            playDirect(fav.asM3u(), channels, fav.list ?: groupName)
-            m3uName = groupName
+            val name = fav.list ?: groupName
+            if (ownList) {
+                favGroup = null
+                favOrigins = emptyMap()
+                playDirect(fav.asM3u(), listOf(fav.asM3u()), name)
+                restoreM3uList(fav.asM3u(), name)
+            } else {
+                val m3u = group.filter { it.isM3u }
+                favGroup = groupName
+                favOrigins = m3u.mapNotNull { f -> f.list?.let { f.url.orEmpty() to it } }.toMap()
+                playDirect(fav.asM3u(), m3u.map { it.asM3u() }, groupName)
+            }
             return
         }
         val t = tv ?: return renderer.setMessage("Jellyfin-Server nicht erreichbar")
         val id = fav.channelId ?: return
+        // Jellyfin-Senderliste wieder wählen, aus der der Sender lief (Senderliste und Kanal +/− dort)
+        fav.tag?.takeIf { ownList && it != t.selectedList }?.let { t.selectedList = it }
         val known = t.channel(id)
         if (known != null) return play(known)
         scope.launch {
             val c = runCatching { t.channelsById(listOf(id))[id] }.getOrNull()
             if (c != null) play(c) else renderer.setMessage("${fav.name} gibt es nicht mehr")
+        }
+    }
+
+    /** Jellyfin-Senderliste, in der [channel] gerade läuft: gewählte Liste, sonst seine erste (ohne Tags: gewählte). */
+    private fun tagOf(t: TtLiveTv, channel: BaseItemDto): String {
+        val selected = t.selectedList
+        val tags = channel.tags ?: return selected
+        if (selected.isBlank() || tags.any { it.equals(selected, ignoreCase = true) }) return selected
+        return tags.firstOrNull() ?: ""
+    }
+
+    /**
+     * Liste eines M3U-Senders aus „Zuletzt gesehen“ nachladen: [name] ist „Liste“ oder „Liste · Gruppe“ wie beim
+     * Start aus der Liste. Danach schaltet Kanal +/− dort, und die Senderliste zeigt diese Liste.
+     */
+    private fun restoreM3uList(channel: TtM3uChannel, name: String) {
+        fun matches(l: TtM3uList) = name == l.name || name.startsWith("${l.name} · ")
+        val lists = m3uLists()
+        val list = lists.filter(::matches).maxByOrNull { it.name.length }
+            ?: TtFast.channel(channel.url)?.let { s -> TtM3uList(s.listName, s.listUrl) }?.takeIf(::matches)
+            ?: return
+        val group = name.removePrefix(list.name).removePrefix(" · ").takeIf { it.isNotEmpty() }
+        loadM3u(list) { all ->
+            if (all.isNullOrEmpty() || directRequested != channel.url || m3uName != name || stopped) return@loadM3u
+            val groups = all.mapNotNull { it.group }.distinct()
+            val channels = when {
+                group == null -> if (groups.size > 1) all.filter { it.group == null } else all
+                group in groups -> all.filter { it.group == group }
+                else -> all // „Alle Sender“
+            }
+            if (channels.none { it.url == channel.url }) return@loadM3u
+            m3uChannels = channels
+            Timber.i("Zuletzt gesehen: %s in %s (%d Sender)", channel.name, name, channels.size)
+            browser.refreshCurrent()
+            onChanged()
         }
     }
 
@@ -758,7 +818,7 @@ class TtLiveController(private val context: Context, private val where: String) 
         val t = tv ?: return
         stopped = false
         cancelRetry(channel.id.toString())
-        TtFavorites.played(context, channel.asFav(t.logoUrl(channel)))
+        TtFavorites.played(context, channel.asFav(t.logoUrl(channel), tagOf(t, channel)))
         if (youtubeActive) {
             youtubeActive = false
             renderer.setYouTube(null)

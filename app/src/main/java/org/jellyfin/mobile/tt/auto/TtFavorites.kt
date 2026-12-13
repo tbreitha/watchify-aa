@@ -21,6 +21,8 @@ data class TtFav(
     /** EPG-Kennung (tvg-id) und Nummer des M3U-Senders. */
     val tvgId: String? = null,
     val number: Int = 0,
+    /** Jellyfin-Senderliste (Tuner-Tag, "" = alle Sender), aus der der Sender gestartet wurde. */
+    val tag: String? = null,
 ) {
     val key: String get() = channelId?.toString() ?: url.orEmpty()
     val isM3u: Boolean get() = channelId == null
@@ -34,6 +36,7 @@ data class TtFav(
         list?.let { put("list", it) }
         tvgId?.let { put("tvg", it) }
         if (number != 0) put("nr", number)
+        tag?.let { put("tag", it) }
     }
 
     companion object {
@@ -47,14 +50,15 @@ data class TtFav(
                 o.optString("list").takeIf { it.isNotBlank() },
                 o.optString("tvg").takeIf { it.isNotBlank() },
                 o.optInt("nr", 0),
+                if (o.has("tag")) o.optString("tag") else null,
             )
         }
     }
 }
 
 /** Jellyfin-Sender als Favorit/Verlaufseintrag. */
-fun org.jellyfin.sdk.model.api.BaseItemDto.asFav(logo: String?): TtFav =
-    TtFav(channelId = id, name = TtLiveTv.label(this), logo = logo)
+fun org.jellyfin.sdk.model.api.BaseItemDto.asFav(logo: String?, tag: String? = null): TtFav =
+    TtFav(channelId = id, name = TtLiveTv.label(this), logo = logo, tag = tag)
 
 /** M3U-Sender als Favorit/Verlaufseintrag. */
 fun TtM3uChannel.asFav(list: String): TtFav = TtFav(url = url, name = name, logo = logo, list = list, tvgId = tvgId, number = number)

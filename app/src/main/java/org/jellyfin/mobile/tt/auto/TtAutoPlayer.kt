@@ -143,6 +143,18 @@ class TtAutoPlayer(context: Context) : KoinComponent {
 
         override fun isCommandAvailable(command: Int): Boolean = command in skipCommands || super.isCommandAvailable(command)
 
+        // Sender aus TV-Listen laufen über VLC, ExoPlayer ist dann untätig: der Sitzung „spielt“ melden – sonst gibt
+        // Android die Lenkradtasten an die zuletzt aktive Medien-App weiter (z. B. ein Radio statt Senderwechsel)
+        private val vlcActive: Boolean get() = direct != null && !vodPlaying
+
+        override fun getPlaybackState(): Int = if (vlcActive) Player.STATE_READY else super.getPlaybackState()
+        override fun getPlayWhenReady(): Boolean = vlcActive || super.getPlayWhenReady()
+        override fun isPlaying(): Boolean = vlcActive || super.isPlaying()
+        override fun isLoading(): Boolean = !vlcActive && super.isLoading()
+        override fun getPlayerError(): androidx.media3.common.PlaybackException? = if (vlcActive) null else super.getPlayerError()
+        override fun getMediaMetadata(): MediaMetadata =
+            if (vlcActive) MediaMetadata.Builder().setTitle(direct?.name).build() else super.getMediaMetadata()
+
         override fun seekToNext() = onSkip(1)
         override fun seekToNextMediaItem() = onSkip(1)
         override fun seekToPrevious() = onSkip(-1)
@@ -202,6 +214,8 @@ class TtAutoPlayer(context: Context) : KoinComponent {
         vlc.audioDelayMs = audioOffsetMs
         onVlcActive(true)
         vlc.play(url)
+        // nach dem Setzen von [direct] öffnen: die Sitzung meldet dann gleich „spielt“ (Lenkradtasten kommen hier an)
+        openSession()
     }
 
     private fun openSession() {

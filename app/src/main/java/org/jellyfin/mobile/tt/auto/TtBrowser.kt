@@ -240,10 +240,10 @@ class TtBrowser(private val live: TtLiveController) {
 
     private fun showRecent() {
         push(Page("Zuletzt gesehen", Kind.FAV))
-        fillFavs(stack.last(), live.recent(), "Zuletzt gesehen", withToggle = false)
+        fillFavs(stack.last(), live.recent(), "Zuletzt gesehen", withToggle = false, ownList = true)
     }
 
-    private fun fillFavs(page: Page, favs: List<TtFav>, groupName: String, withToggle: Boolean) {
+    private fun fillFavs(page: Page, favs: List<TtFav>, groupName: String, withToggle: Boolean, ownList: Boolean = false) {
         val m3u = favs.filter { it.isM3u }.map { it.asM3u() }
         live.loadM3uLogos(m3u) { refresh() }
         live.loadFavChannels(favs) { items ->
@@ -257,7 +257,7 @@ class TtBrowser(private val live: TtLiveController) {
                     },
                     image = { if (f.isM3u) live.m3uLogos[f.url] else f.channelId?.let { live.logos[it] } },
                 ) {
-                    live.playFav(f, favs, groupName)
+                    live.playFav(f, favs, groupName, ownList)
                     close()
                 }
             }
