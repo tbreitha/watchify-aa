@@ -246,6 +246,9 @@ class TtProjectionActivity : CarActivity() {
         searchText.hint = if (library) live.browser.searchHint else live.youtube.searchHint
         searchBar.visibility = View.VISIBLE
         searchText.setText("")
+        // Fokus vorher setzen: die Auto-Tastatur schreibt ins fokussierte Feld
+        searchText.isFocusableInTouchMode = true
+        searchText.requestFocus()
         runCatching { a().startInput(searchText) }.onFailure { live.renderer.setMessage("Tastatur nicht verfügbar") }
     }
 
@@ -256,8 +259,9 @@ class TtProjectionActivity : CarActivity() {
     }
 
     private fun submitSearch() {
-        val q = searchText.text?.toString().orEmpty()
+        val q = searchText.text?.toString().orEmpty().trim()
         closeSearch()
+        if (q.isEmpty()) return
         if (searchLibrary) live.browser.search(q) else live.youtube.search(q)
     }
 

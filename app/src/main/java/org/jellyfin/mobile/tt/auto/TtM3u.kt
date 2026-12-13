@@ -11,8 +11,13 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.UUID
 
-/** Tuner-Tags: eigene M3U-Liste (Name + Adresse), am Handy angelegt. */
-data class TtM3uList(val name: String, val url: String)
+/** Tuner-Tags: eigene M3U-Liste (Name + Adresse, optional eigene EPG-Adresse), am Handy angelegt. */
+data class TtM3uList(
+    val name: String,
+    val url: String,
+    /** Eigene XMLTV-Adresse; null = die EPG-Adresse aus dem Listenkopf. */
+    val epg: String? = null,
+)
 
 /** Ein Sender aus einer M3U-Liste – wird direkt von [url] gespielt, ohne Jellyfin-Server. */
 data class TtM3uChannel(
@@ -64,14 +69,16 @@ object TtM3u {
             val array = JSONArray(raw)
             (0 until array.length()).map { i ->
                 val o = array.getJSONObject(i)
-                TtM3uList(o.getString("name"), o.getString("url"))
+                TtM3uList(o.getString("name"), o.getString("url"), o.optString("epg").takeIf { it.isNotBlank() })
             }
         }.getOrDefault(emptyList())
     }
 
     fun save(context: Context, lists: List<TtM3uList>) {
         val array = JSONArray()
-        lists.forEach { array.put(JSONObject().put("name", it.name).put("url", it.url)) }
+        lists.forEach { l ->
+            array.put(JSONObject().put("name", l.name).put("url", l.url).apply { l.epg?.let { put("epg", it) } })
+        }
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, array.toString()).apply()
     }
 
@@ -79,7 +86,8 @@ object TtM3u {
     suspend fun load(list: TtM3uList): TtM3uContent = withContext(Dispatchers.IO) {
         TtFast.list(list.url)?.let { return@withContext it.load() }
         val text = String(download(list.url), Charsets.UTF_8)
-        TtM3uContent(parse(text), epgUrls(text))
+        // eigene EPG-Adresse ersetzt die aus dem Listenkopf
+        TtM3uContent(parse(text), list.epg?.let { listOf(it) } ?: epgUrls(text))
     }
 
     /** EPG-Adressen aus der Kopfzeile (#EXTM3U url-tvg="…" bzw. x-tvg-url="…", auch mehrere mit Komma). */
