@@ -19,7 +19,7 @@ object TtBackup {
 
     // nur geräte-/installationsbezogen, nicht mitnehmen
     private val SKIP = setOf("update_last_check", "update_skipped", "install_warned_version")
-    private val APP_KEYS = setOf(TtLiveController.PREF_DRIVE_LOCK, TtLiveTv.PREF_AUDIO_OFFSET)
+    private val APP_KEYS = setOf(TtLiveController.PREF_DRIVE_LOCK, TtLiveTv.PREF_AUDIO_OFFSET, org.jellyfin.mobile.tt.auto.TtYouTube.PREF_AD_FILTER)
 
     fun fileName(): String = "jellyfin-aa-einstellungen-${java.time.LocalDate.now()}.json"
 

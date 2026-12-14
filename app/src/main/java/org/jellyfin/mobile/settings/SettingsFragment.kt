@@ -206,6 +206,14 @@ class SettingsFragment : Fragment(), BackPressInterceptor {
                 }
             }
         }
+        checkBox(org.jellyfin.mobile.tt.auto.TtYouTube.PREF_AD_FILTER) {
+            title = "YouTube: Werbung ausblenden (experimentell)"
+            summary = "Aus – YouTube wie im Browser. Mit YouTube Premium nicht nötig."
+            summaryOn = "An – Werbeclips und Werbeflächen auf der YouTube-Seite werden ausgefiltert (nur YouTube, nicht Prime Video/Disney+). " +
+                "Wirkt beim nächsten Öffnen von YouTube. Experimentell: YouTube ändert seine Seite gelegentlich, dann kann wieder Werbung kommen. " +
+                "Werbefilter verstoßen gegen die YouTube-Nutzungsbedingungen; YouTube kann Hinweise zeigen oder die Wiedergabe sperren – Nutzung auf eigenes Risiko."
+            defaultValue = false
+        }
         pref(PREF_TT_TILE_ORDER) {
             title = "Kacheln im Auto anordnen"
             summary = "Reihenfolge der Übersicht ändern und Kacheln ausblenden (im Auto auch per Halten + Ziehen)."

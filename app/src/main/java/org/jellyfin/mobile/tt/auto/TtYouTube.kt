@@ -16,6 +16,8 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 
 /**
  * Tuner-Tags: YouTube im Auto – die normale mobile YouTube-Webseite (m.youtube.com) in einer WebView, angemeldet
@@ -133,6 +135,7 @@ class TtYouTube {
     private fun create(context: Context): WebView = WebView(context).apply {
         setBackgroundColor(Color.BLACK)
         configure(this)
+        if (adFilterEnabled(context)) addAdFilter(this)
         webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 // nur YouTube/Google im Fenster; Fremdlinks (z. B. Werbung, App-Store) nicht öffnen
@@ -263,6 +266,86 @@ class TtYouTube {
                 setAcceptThirdPartyCookies(wv, true)
             }
         }
+
+        /** Schalter „YouTube: Werbung ausblenden (experimentell)“ (App-Einstellungen, Standard aus). */
+        const val PREF_AD_FILTER = "pref_tt_youtube_ad_filter"
+
+        fun adFilterEnabled(context: Context): Boolean =
+            context.getSharedPreferences("${context.packageName}_preferences", Context.MODE_PRIVATE).getBoolean(PREF_AD_FILTER, false)
+
+        /**
+         * Werbefilter nur für YouTube (Prime Video/Disney+ nicht): läuft VOR den Skripten der Seite.
+         * Entfernt die Werbe-Angaben aus den Player-Daten (ytInitialPlayerResponse und Antworten von
+         * /youtubei/v1/player|next) und blendet Werbeflächen per CSS aus. Es werden keine Anfragen gesperrt
+         * und keine Clips übersprungen. Greift beim nächsten Erzeugen der WebView.
+         */
+        private fun addAdFilter(wv: WebView) {
+            if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+            runCatching {
+                WebViewCompat.addDocumentStartJavaScript(wv, AD_FILTER_JS, setOf("https://m.youtube.com", "https://www.youtube.com", "https://youtube.com"))
+            }
+        }
+
+        private val AD_FILTER_JS = """
+            (() => {
+              if (window.__ttAdFilter) return;
+              window.__ttAdFilter = true;
+              const KEYS = ['adPlacements', 'playerAds', 'adSlots', 'adBreakHeartbeatParams'];
+              const prune = (o) => {
+                try {
+                  if (o && typeof o === 'object') {
+                    for (const k of KEYS) if (k in o) delete o[k];
+                    if (o.playerResponse && typeof o.playerResponse === 'object') prune(o.playerResponse);
+                  }
+                } catch (e) {}
+                return o;
+              };
+              // 1) Player-Daten beim Seitenaufruf
+              try {
+                let ipr;
+                Object.defineProperty(window, 'ytInitialPlayerResponse', {
+                  configurable: true,
+                  get: () => ipr,
+                  set: (v) => { ipr = prune(v); },
+                });
+              } catch (e) {}
+              // 2) Player-Daten beim Wechsel innerhalb der Seite (fetch auf /youtubei/v1/player bzw. /next)
+              const PLAYER = /\/youtubei\/v1\/(player|next)(\?|$)/;
+              const origFetch = window.fetch;
+              if (origFetch) {
+                window.fetch = async function (...args) {
+                  const res = await origFetch.apply(this, args);
+                  try {
+                    const req = args[0];
+                    const url = String((req && req.url) || req || '');
+                    if (!PLAYER.test(url) || !res.ok) return res;
+                    const data = prune(await res.clone().json());
+                    const headers = new Headers(res.headers);
+                    headers.delete('content-length');
+                    headers.delete('content-encoding');
+                    return new Response(JSON.stringify(data), { status: res.status, statusText: res.statusText, headers });
+                  } catch (e) {
+                    return res;
+                  }
+                };
+              }
+              // 3) Werbeflächen ausblenden
+              const css = [
+                'ytm-promoted-sparkles-web-renderer', 'ytm-promoted-video-renderer', 'ytm-companion-slot',
+                'ytm-ad-slot-renderer', 'ad-slot-renderer', 'ytm-statement-banner-renderer',
+                'ytm-rich-item-renderer:has(ytm-ad-slot-renderer)', 'ytm-item-section-renderer:has(ytm-ad-slot-renderer)',
+                '.ytp-ad-overlay-container', '.ytp-ad-module', '#player-ads',
+              ].join(',') + '{display:none!important}';
+              const addStyle = () => {
+                const s = document.createElement('style');
+                s.id = 'tt-ad-filter';
+                s.textContent = css;
+                (document.head || document.documentElement).appendChild(s);
+              };
+              if (document.documentElement) addStyle();
+              else document.addEventListener('DOMContentLoaded', addStyle, { once: true });
+            })();
+        """.trimIndent()
 
         fun chromeUserAgent(default: String): String =
             default.replace("; wv)", ")").replace(Regex(" Version/\\d+(\\.\\d+)*"), "")
