@@ -133,7 +133,8 @@ class TtLiveController(private val context: Context, private val where: String) 
         autoPlayer.onPlaying = { playingNow() }
         autoPlayer.onVoice = { query -> playByVoice(query) }
         // Lenkradtasten / Titel vor-zurück am Autoradio schalten Sender um (bei YouTube nicht)
-        autoPlayer.onSkip = { step -> if (!youtubeActive) zap(step) }
+        autoPlayer.onSkip = { step -> if (!youtubeActive && !onSteering(if (step > 0) "next" else "prev")) zap(step) }
+        autoPlayer.onCenter = { !youtubeActive && !mediaActive && !stopped && onSteering("ok") }
         // M3U-Sender laufen über VLC: Bildfläche, Ladeanzeige, Bildformat, Fehler
         autoPlayer.onVlcActive = { on -> renderer.setExternalVideo(if (on) { t -> autoPlayer.vlc.setView(t) } else null) }
         autoPlayer.vlc.onFirstFrame = { renderer.hideLoading() }
@@ -201,6 +202,7 @@ class TtLiveController(private val context: Context, private val where: String) 
         alive.remove(this)
         unregisterNetwork()
         youtubeActive = false
+        autoPlayer.endWeb()
         renderer.setYouTube(null)
         scope.cancel()
         renderer.release()
@@ -469,6 +471,7 @@ class TtLiveController(private val context: Context, private val where: String) 
         TtFavorites.played(context, channel.asFav(origin))
         if (youtubeActive) {
             youtubeActive = false
+            autoPlayer.endWeb()
             renderer.setYouTube(null)
         }
         takenOverMedia = null
@@ -821,6 +824,7 @@ class TtLiveController(private val context: Context, private val where: String) 
         TtFavorites.played(context, channel.asFav(t.logoUrl(channel), tagOf(t, channel)))
         if (youtubeActive) {
             youtubeActive = false
+            autoPlayer.endWeb()
             renderer.setYouTube(null)
         }
         if (autoPlayer.currentItem != null) autoPlayer.clearItem()
@@ -948,6 +952,7 @@ class TtLiveController(private val context: Context, private val where: String) 
 
     fun togglePause() {
         if (youtubeActive) return youtube.togglePlay()
+        if (autoPlayer.toggleDirectPause()) return onChanged()
         val p = autoPlayer.player
         if (takenOver != null || takenOverMedia != null) return resume()
         p.playWhenReady = !p.playWhenReady
@@ -967,6 +972,7 @@ class TtLiveController(private val context: Context, private val where: String) 
         if (youtubeActive) {
             youtube.pause()
             youtubeActive = false
+            autoPlayer.endWeb()
             renderer.setYouTube(null)
         }
         takenOver = null
@@ -1084,6 +1090,7 @@ class TtLiveController(private val context: Context, private val where: String) 
         cancelRetry(item.id.toString())
         if (youtubeActive) {
             youtubeActive = false
+            autoPlayer.endWeb()
             renderer.setYouTube(null)
         }
         active?.takeIf { it !== this }?.takeOver()
@@ -1115,6 +1122,7 @@ class TtLiveController(private val context: Context, private val where: String) 
         cancelRetry(item.id.toString())
         if (youtubeActive) {
             youtubeActive = false
+            autoPlayer.endWeb()
             renderer.setYouTube(null)
         }
         active?.takeIf { it !== this }?.takeOver()
@@ -1221,22 +1229,38 @@ class TtLiveController(private val context: Context, private val where: String) 
         renderer.setMedia(null, null)
         autoPlayer.stop()
         youtubeActive = true
+        autoPlayer.startWeb(webControl)
         renderer.hideLoading()
         renderer.setMessage(if (moving) movingMessage else null)
         renderer.setYouTube(youtube)
         onChanged()
     }
 
+    // Lenkradtasten bei YouTube, Prime Video, Disney+: steuern das Video der Seite
+    private val webControl = object : TtAutoPlayer.WebControl {
+        override val title: String get() = youtube.site?.title ?: "YouTube"
+        override fun play() = youtube.play()
+        override fun pause() = youtube.pause()
+        override fun seekBy(seconds: Int) = youtube.seekBy(seconds)
+    }
+
     /** Zurück zum Live-TV (zuletzt gesehener Sender). */
     fun closeYouTube() {
         if (!youtubeActive) return
         youtubeActive = false
+        autoPlayer.endWeb()
         renderer.setYouTube(null)
         val t = tv
         val c = t?.channel(t.lastChannelId)
         if (c != null) play(c) else renderer.setMessage(null)
         onChanged()
     }
+
+    /**
+     * Lenkradtasten bei TV-Sendern (geteilter Bildschirm): "ok" = Mitte, "next"/"prev" = Rollen.
+     * true = von der Ansicht übernommen (Senderliste öffnen/blättern/wählen), sonst normales Verhalten.
+     */
+    var onSteering: (String) -> Boolean = { false }
 
     /** Hinweis zur Fehlersuche ans Server-Protokoll schicken. */
     fun reportInfo(text: String) {

@@ -131,12 +131,78 @@ class TtAutoPlayer(context: Context) : KoinComponent {
     /** Lenkradtasten bzw. „nächster/vorheriger Titel“: +1 / -1. */
     var onSkip: (Int) -> Unit = {}
 
+    /** Mitteltaste am Lenkrad (Play/Pause) bei TV-Sendern: true = übernommen (Senderliste öffnen bzw. Sender wählen). */
+    var onCenter: () -> Boolean = { false }
+
+    /** Steuerung eines Web-Videos (YouTube, Prime Video, Disney+) über die Mediensitzung. */
+    interface WebControl {
+        val title: String
+        fun play()
+        fun pause()
+        fun seekBy(seconds: Int)
+    }
+
+    // läuft ein Web-Angebot: Lenkradtasten steuern dessen Video (Play/Pause, ±10 s statt Senderwechsel)
+    private var web: WebControl? = null
+    private var webPlaying = true
+
+    // TV-Listen über VLC: Pause/Weiter der Lenkradtasten an VLC (ExoPlayer ist dabei untätig)
+    private var vlcPaused = false
+    private val vlcDirect: Boolean get() = web == null && direct != null && !vodPlaying
+
+    /** Pause/Weiter für den gerade laufenden VLC-Sender (Pause-Knopf der Bedienleiste). */
+    fun toggleDirectPause(): Boolean {
+        if (!vlcDirect) return false
+        if (vlcPaused) sessionPlayer.play() else sessionPlayer.pause()
+        return true
+    }
+
+    /** Web-Angebot geöffnet: Mediensitzung offen halten, Tasten an [control]. */
+    fun startWeb(control: WebControl) {
+        web = control
+        webPlaying = true
+        openSession()
+        sessionPlayer.notifyWebState()
+    }
+
+    /** Web-Angebot geschlossen. */
+    fun endWeb() {
+        if (web == null) return
+        web = null
+        if (current == null && currentItem == null && direct == null) closeSession()
+    }
+
     // Mediensitzung, damit Lenkradtasten und Autoradio-Tasten hier ankommen (nächster/vorheriger Titel = Sender ±1)
     private val sessionPlayer = object : ForwardingPlayer(player) {
         private val skipCommands = intArrayOf(
             Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
             Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
         )
+
+        // Listener der Mediensitzung: bei Web-Angeboten ändert sich „spielt/pausiert“ ohne Ereignis des ExoPlayers –
+        // ohne Meldung bliebe Android bei „spielt“ und ließe die Play-Taste nicht mehr durch
+        private val listeners = java.util.concurrent.CopyOnWriteArrayList<Player.Listener>()
+
+        override fun addListener(listener: Player.Listener) {
+            listeners += listener
+            super.addListener(listener)
+        }
+
+        override fun removeListener(listener: Player.Listener) {
+            listeners -= listener
+            super.removeListener(listener)
+        }
+
+        fun notifyWebState() {
+            val events = Player.Events(androidx.media3.common.FlagSet.Builder()
+                .addAll(Player.EVENT_PLAY_WHEN_READY_CHANGED, Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_MEDIA_METADATA_CHANGED).build())
+            for (l in listeners) {
+                l.onPlayWhenReadyChanged(playWhenReady, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+                l.onIsPlayingChanged(isPlaying)
+                l.onMediaMetadataChanged(mediaMetadata)
+                l.onEvents(this, events)
+            }
+        }
 
         override fun getAvailableCommands(): Player.Commands =
             super.getAvailableCommands().buildUpon().addAll(*skipCommands).build()
@@ -145,20 +211,54 @@ class TtAutoPlayer(context: Context) : KoinComponent {
 
         // Sender aus TV-Listen laufen über VLC, ExoPlayer ist dann untätig: der Sitzung „spielt“ melden – sonst gibt
         // Android die Lenkradtasten an die zuletzt aktive Medien-App weiter (z. B. ein Radio statt Senderwechsel)
-        private val vlcActive: Boolean get() = direct != null && !vodPlaying
+        private val vlcActive: Boolean get() = direct != null && !vodPlaying || web != null
 
         override fun getPlaybackState(): Int = if (vlcActive) Player.STATE_READY else super.getPlaybackState()
-        override fun getPlayWhenReady(): Boolean = vlcActive || super.getPlayWhenReady()
-        override fun isPlaying(): Boolean = vlcActive || super.isPlaying()
+        override fun getPlayWhenReady(): Boolean = when {
+            web != null -> webPlaying
+            vlcDirect -> !vlcPaused
+            else -> super.getPlayWhenReady()
+        }
+
+        // Play/Pause der Lenkrad- bzw. Medientasten: bei Web-Angeboten an das Video der Seite
+        override fun play() {
+            if (web == null && onCenter()) return notifyWebState()
+            when {
+                web != null -> { webPlaying = true; web?.play(); notifyWebState() }
+                vlcDirect -> { vlcPaused = false; vlc.resume(); notifyWebState() }
+                else -> super.play()
+            }
+        }
+
+        override fun pause() {
+            if (web == null && onCenter()) return notifyWebState()
+            when {
+                web != null -> { webPlaying = false; web?.pause(); notifyWebState() }
+                vlcDirect -> { vlcPaused = true; vlc.pause(); notifyWebState() }
+                else -> super.pause()
+            }
+        }
+        override fun setPlayWhenReady(playWhenReady: Boolean) { if (web != null || vlcDirect) { if (playWhenReady) play() else pause() } else super.setPlayWhenReady(playWhenReady) }
+        override fun isPlaying(): Boolean = when {
+            web != null -> webPlaying
+            vlcDirect -> !vlcPaused
+            else -> super.isPlaying()
+        }
         override fun isLoading(): Boolean = !vlcActive && super.isLoading()
         override fun getPlayerError(): androidx.media3.common.PlaybackException? = if (vlcActive) null else super.getPlayerError()
-        override fun getMediaMetadata(): MediaMetadata =
-            if (vlcActive) MediaMetadata.Builder().setTitle(direct?.name).build() else super.getMediaMetadata()
+        // Media3 behandelt „Play“ ohne aktuellen Titel als „Wiedergabe fortsetzen“ (onPlaybackResumption) und gibt es
+        // nicht an play() weiter – bei Web-Angeboten deshalb einen Titel melden
+        override fun getCurrentMediaItem(): MediaItem? =
+            if (web != null) super.getCurrentMediaItem() ?: MediaItem.Builder().setMediaId("tt-web").setMediaMetadata(getMediaMetadata()).build()
+            else super.getCurrentMediaItem()
 
-        override fun seekToNext() = onSkip(1)
-        override fun seekToNextMediaItem() = onSkip(1)
-        override fun seekToPrevious() = onSkip(-1)
-        override fun seekToPreviousMediaItem() = onSkip(-1)
+        override fun getMediaMetadata(): MediaMetadata =
+            if (vlcActive) MediaMetadata.Builder().setTitle(web?.title ?: direct?.name).build() else super.getMediaMetadata()
+
+        override fun seekToNext() = web?.seekBy(10) ?: onSkip(1)
+        override fun seekToNextMediaItem() = web?.seekBy(10) ?: onSkip(1)
+        override fun seekToPrevious() = web?.seekBy(-10) ?: onSkip(-1)
+        override fun seekToPreviousMediaItem() = web?.seekBy(-10) ?: onSkip(-1)
 
         // Sprachbefehle („spiele ZDF“) kommen als neue Liste mit Suchbegriff – die Suche erledigt [onVoice],
         // der laufende Stream darf dabei nicht ersetzt oder geleert werden
@@ -211,6 +311,7 @@ class TtAutoPlayer(context: Context) : KoinComponent {
         current = null
         currentItem = null
         direct = channel
+        vlcPaused = false
         vlc.audioDelayMs = audioOffsetMs
         onVlcActive(true)
         vlc.play(url)

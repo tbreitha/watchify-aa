@@ -462,7 +462,107 @@ class TtBrowser(private val live: TtLiveController) {
         return true
     }
 
+    // ---------- Drehknopf / Richtungstasten (Auto-Bedienelement) ----------
+
+    /** Liegt [v] in der Liste? */
+    fun contains(v: View?): Boolean {
+        var x = v
+        while (x != null) {
+            if (x === panel) return true
+            x = x.parent as? View
+        }
+        return false
+    }
+
+    /** Alle mit dem Drehknopf erreichbaren Elemente der Liste (Kopfzeile, Kacheln, Liste). */
+    fun focusables(out: ArrayList<View>) {
+        val p = panel ?: return
+        val all = ArrayList<View>()
+        p.addFocusables(all, View.FOCUS_FORWARD)
+        all.filterTo(out) { it.isShown && it.width > 0 }
+    }
+
+    // ---------- Lenkradtasten: eigene Auswahl in der Liste ----------
+
+    /** Vom Lenkrad markierte Zeile (null = keine). */
+    var steerIndex: Int? = null
+        private set(value) {
+            field = value
+            // während der Lenkrad-Auswahl die Drehknopf-Markierung der Liste ausblenden (sonst zwei Rahmen)
+            listView?.let { lv ->
+                if (value != null) {
+                    if (knobSelector == null) knobSelector = lv.selector
+                    lv.selector = android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
+                } else {
+                    knobSelector?.let { lv.selector = it }
+                    knobSelector = null
+                }
+            }
+        }
+    private var knobSelector: android.graphics.drawable.Drawable? = null
+
+    /** Lenkrad-Auswahl beginnen: laufender Sender bzw. gemerkte Zeile markieren. */
+    fun steerStart() {
+        val page = stack.lastOrNull() ?: return
+        val count = page.rows?.size ?: 0
+        if (count == 0) return
+        steerIndex = page.selection.coerceIn(0, count - 1)
+        adapter.notifyDataSetChanged()
+        listView?.setSelection(steerIndex ?: 0)
+    }
+
+    /** Lenkrad: Markierung um [step] Zeilen verschieben. */
+    fun steerMove(step: Int) {
+        val count = stack.lastOrNull()?.rows?.size ?: return
+        if (count == 0) return
+        val next = ((steerIndex ?: stack.last().selection) + step).coerceIn(0, count - 1)
+        steerIndex = next
+        adapter.notifyDataSetChanged()
+        val lv = listView ?: return
+        // markierte Zeile im sichtbaren Bereich halten
+        if (next < lv.firstVisiblePosition + 1 || next > lv.lastVisiblePosition - 1) lv.setSelectionFromTop(next, lv.height / 3)
+    }
+
+    /** Lenkrad: markierte Zeile wählen; true = gewählt. */
+    fun steerSelect(): Boolean {
+        val i = steerIndex ?: return false
+        val row = stack.lastOrNull()?.rows?.getOrNull(i) ?: return false
+        steerIndex = null
+        live.safe("Lenkrad wählen") { row.onClick() }
+        return true
+    }
+
+    /** Gibt es eine Seite zurück (nicht nur die Übersicht)? */
+    val canGoBack: Boolean get() = stack.size > 1
+
+    // wird gerade mit Drehknopf/Richtungstasten bedient (nicht per Touch)?
+    private var knob = false
+
+    /** Touch-Bedienung: keine Drehknopf-Markierung mehr nachziehen. */
+    fun knobOff() {
+        knob = false
+    }
+
+    /** Fokus in die Liste holen (erste Kachel bzw. gemerkte Zeile); true = gesetzt. */
+    fun focusContent(): Boolean {
+        knob = true
+        val p = panel ?: return false
+        if (!isOpen || p.visibility != View.VISIBLE) return false
+        val grid = gridView
+        // requestFocusFromTouch: nach Antippen ist Android im Touch-Modus – Lenkrad-Medientasten beenden ihn nicht
+        if (grid != null && grid.visibility == View.VISIBLE && grid.childCount > 0) return grid.getChildAt(0).requestFocusFromTouch()
+        val list = listView
+        if (list != null && list.visibility == View.VISIBLE && list.count > 0) {
+            list.requestFocusFromTouch()
+            val sel = stack.lastOrNull()?.selection ?: list.firstVisiblePosition
+            list.setSelection(sel.coerceIn(0, list.count - 1))
+            return true
+        }
+        return backView?.requestFocusFromTouch() == true
+    }
+
     fun close() {
+        steerIndex = null
         if (stack.isEmpty()) return
         stack.clear()
         render()
@@ -470,6 +570,7 @@ class TtBrowser(private val live: TtLiveController) {
     }
 
     private fun push(page: Page) {
+        steerIndex = null
         saveSelection()
         stack.add(page)
         render(scroll = true)
@@ -552,6 +653,8 @@ class TtBrowser(private val live: TtLiveController) {
                 }
             }
             row.minimumHeight = dp(c, if (r.big) ROW_BIG_DP else ROW_DP)
+            // Lenkrad-Auswahl: eigene Markierung (unabhängig vom Android-Fokus, der nach Antippen fehlt)
+            row.background = if (position == steerIndex) focusRing(c, 0f) else null
             (texts.getChildAt(0) as TextView).apply {
                 text = r.title
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, if (r.big) TITLE_BIG_SP else TITLE_SP)
@@ -631,6 +734,11 @@ class TtBrowser(private val live: TtLiveController) {
         }
         adapter.notifyDataSetChanged()
         if (scroll) listView?.setSelection(page.selection)
+        // mit dem Drehknopf bedient: nach dem Laden die Markierung in die neuen Einträge setzen
+        if (knob) p.post {
+            val f = p.findFocus()
+            if (f == null || f === backView || (f is ListView && f.selectedItemPosition < 0)) focusContent()
+        }
     }
 
     /** Kacheln der Übersicht: großes Symbol, Text darunter – gut per Touch zu treffen. */
@@ -646,12 +754,8 @@ class TtBrowser(private val live: TtLiveController) {
                 gravity = Gravity.CENTER
                 setPadding(dp(context, 8), dp(context, 8), dp(context, 8), dp(context, 8))
                 isClickable = true
-                background = android.graphics.drawable.StateListDrawable().apply {
-                    addState(
-                        intArrayOf(android.R.attr.state_pressed),
-                        GradientDrawable().apply { cornerRadius = dp(context, 20).toFloat(); setColor(Color.argb(0x40, 0xFF, 0xFF, 0xFF)) },
-                    )
-                }
+                isFocusable = true
+                background = tileBackground(context)
                 addView(
                     ImageView(context).apply {
                         scaleType = ImageView.ScaleType.FIT_CENTER
@@ -789,12 +893,7 @@ class TtBrowser(private val live: TtLiveController) {
             pressed = null
             d.animate().translationX(0f).translationY(0f).scaleX(1f).scaleY(1f).alpha(1f).setDuration(150).start()
             d.translationZ = 0f
-            d.background = android.graphics.drawable.StateListDrawable().apply {
-                addState(
-                    intArrayOf(android.R.attr.state_pressed),
-                    GradientDrawable().apply { cornerRadius = 20f * resources.displayMetrics.density; setColor(Color.argb(0x40, 0xFF, 0xFF, 0xFF)) },
-                )
-            }
+            d.background = tileBackground(context)
             val keys = (0 until childCount).mapNotNull { getChildAt(it).tag as? String }
             if (keys.size == childCount) onReordered(keys)
         }
@@ -888,10 +987,16 @@ class TtBrowser(private val live: TtLiveController) {
             gravity = Gravity.CENTER
             setPadding(dp(16), dp(2), dp(16), dp(2))
             setOnClickListener { live.safe("Liste zurück") { back() } }
+            isFocusable = true
+            background = android.graphics.drawable.StateListDrawable().apply { addState(intArrayOf(android.R.attr.state_focused), focusRing(context, dp(12).toFloat())) }
         }
         val action = text(context, 19f, Color.WHITE).apply {
             setPadding(dp(18), dp(12), dp(18), dp(12))
-            background = GradientDrawable().apply { cornerRadius = dp(8).toFloat(); setColor(Color.argb(0x99, 0xF9, 0x73, 0x16)) }
+            isFocusable = true
+            background = android.graphics.drawable.StateListDrawable().apply {
+                addState(intArrayOf(android.R.attr.state_focused), GradientDrawable().apply { cornerRadius = dp(8).toFloat(); setColor(Color.argb(0xFF, 0xF9, 0x73, 0x16)); setStroke(dp(3), Color.WHITE) })
+                addState(intArrayOf(), GradientDrawable().apply { cornerRadius = dp(8).toFloat(); setColor(Color.argb(0x99, 0xF9, 0x73, 0x16)) })
+            }
             setOnClickListener {
                 live.safe("Liste Knopf") {
                     when (stack.lastOrNull()?.kind) {
@@ -917,6 +1022,14 @@ class TtBrowser(private val live: TtLiveController) {
             isVerticalScrollBarEnabled = true
             // lange Listen (alle Filme): Bildlaufleiste rechts zum Ziehen
             isFastScrollEnabled = true
+            // Drehknopf/Richtungstasten: gewählte Zeile orange umrandet
+            selector = android.graphics.drawable.StateListDrawable().apply {
+                addState(intArrayOf(android.R.attr.state_pressed), GradientDrawable().apply { setColor(Color.argb(0x40, 0xFF, 0xFF, 0xFF)) })
+                addState(intArrayOf(android.R.attr.state_focused), focusRing(context, 0f))
+                addState(intArrayOf(android.R.attr.state_selected), focusRing(context, 0f))
+            }
+            setDrawSelectorOnTop(true)
+            itemsCanFocus = false
             setOnItemClickListener { _, _, position, _ ->
                 live.safe("Liste wählen") { stack.lastOrNull()?.rows?.getOrNull(position)?.onClick?.invoke() }
             }
@@ -953,4 +1066,21 @@ class TtBrowser(private val live: TtLiveController) {
         gridView = grid
         return p
     }
+}
+
+
+/** Kachel-Hintergrund: gedrückt hell, mit Drehknopf/Richtungstasten markiert orange umrandet. */
+internal fun tileBackground(context: Context): android.graphics.drawable.Drawable {
+    val r = 20f * context.resources.displayMetrics.density
+    return android.graphics.drawable.StateListDrawable().apply {
+        addState(intArrayOf(android.R.attr.state_pressed), GradientDrawable().apply { cornerRadius = r; setColor(Color.argb(0x40, 0xFF, 0xFF, 0xFF)) })
+        addState(intArrayOf(android.R.attr.state_focused), focusRing(context, r))
+    }
+}
+
+/** Orange Fokus-Markierung (Rahmen + leichte Fläche). */
+internal fun focusRing(context: Context, radius: Float): GradientDrawable = GradientDrawable().apply {
+    cornerRadius = radius
+    setColor(Color.argb(0x33, 0xF9, 0x73, 0x16))
+    setStroke((3 * context.resources.displayMetrics.density).toInt(), Color.rgb(0xF9, 0x73, 0x16))
 }

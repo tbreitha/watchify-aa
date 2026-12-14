@@ -72,6 +72,7 @@ class TtProjectionActivity : CarActivity() {
         live.onChanged = { updatePause(); updateMode(); updateLock() }
         live.onDriveLockChanged = { on -> if (on) gps.start() else gps.stop() }
         live.renderer.onTap = { toggleControls() }
+        live.onSteering = ::steeringKey
         live.browser.onSearch = { openSearch(library = true) }
         setContentView(buildViews(this))
         fullScreen()
@@ -142,6 +143,186 @@ class TtProjectionActivity : CarActivity() {
             val d = resources.displayMetrics
             live.reportInfo("Fenster (geteilt): ${root.width}×${root.height} bei ${loc[0]},${loc[1]} · Dichte ${d.density} · Ränder: $insets")
         }, 2_000)
+    }
+
+    // ---------- Drehknopf / Richtungstasten (MMI-Dreh-Drück-Steller, Lenkrad-Steuerkreuz) ----------
+    // Android Auto gibt im geteilten Bildschirm Kippen (hoch/runter/links/rechts) und Drücken als Richtungstasten
+    // bzw. OK an die App; Drehen wechselt dort zwischen den Bereichen des Bildschirms.
+
+    // Tasten, deren Drücken hier behandelt wurde: das zugehörige Loslassen ebenfalls schlucken
+    private val knobDown = HashSet<Int>()
+
+    private fun knobKey(event: android.view.KeyEvent): Boolean {
+        val code = event.keyCode
+        val dir = when (code) {
+            android.view.KeyEvent.KEYCODE_DPAD_UP -> "up"
+            android.view.KeyEvent.KEYCODE_DPAD_DOWN -> "down"
+            android.view.KeyEvent.KEYCODE_DPAD_LEFT -> "left"
+            android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> "right"
+            android.view.KeyEvent.KEYCODE_DPAD_CENTER, android.view.KeyEvent.KEYCODE_ENTER -> "ok"
+            android.view.KeyEvent.KEYCODE_BACK -> "back"
+            else -> return false
+        }
+        if (event.action == android.view.KeyEvent.ACTION_UP) return knobDown.remove(code)
+        if (event.action != android.view.KeyEvent.ACTION_DOWN) return false
+        if (searchBar.visibility == View.VISIBLE) return false
+        val handled = runCatching {
+            when {
+                dir == "back" -> backKey()
+                live.browser.isOpen -> browserKey(dir)
+                live.youtubeActive -> webKey(dir)
+                else -> videoKey(dir)
+            }
+        }.getOrDefault(false)
+        if (handled) knobDown += code
+        return handled
+    }
+
+    /**
+     * Liste/Übersicht offen. Im geteilten Bildschirm kommen nur hoch/runter/Drücken zuverlässig an (links/rechts
+     * wechselt Android Auto zusätzlich in den Nachbarbereich) – deshalb geht hoch/runter der Reihe nach durch
+     * Kopfzeile, Kacheln bzw. Zeilen; Drücken öffnet; Zurück-Taste = eine Seite zurück.
+     */
+    private fun browserKey(dir: String): Boolean {
+        val focused = root.findFocus()
+        if (!live.browser.contains(focused)) {
+            if (dir == "ok") return false
+            return live.browser.focusContent()
+        }
+        val list = focused as? android.widget.ListView
+        if (dir == "ok") {
+            if (list != null) {
+                val pos = list.selectedItemPosition
+                if (pos >= 0) list.performItemClick(list.selectedView, pos, list.getItemIdAtPosition(pos))
+            } else {
+                focused?.performClick()
+            }
+            root.post { live.browser.focusContent() }
+            return true
+        }
+        val step = when (dir) {
+            "down", "right" -> 1
+            else -> -1
+        }
+        if (list != null) {
+            val next = list.selectedItemPosition.coerceAtLeast(0) + step
+            if (next in 0 until list.count) {
+                list.setSelection(next)
+                return true
+            }
+            if (step > 0) return true
+        }
+        // Reihenfolge wie gelesen: zeilenweise von oben nach unten, links nach rechts
+        val all = ArrayList<View>()
+        live.browser.focusables(all)
+        if (all.isEmpty()) return true
+        val loc = IntArray(2)
+        val sorted = all.sortedWith(compareBy({ v -> v.getLocationInWindow(loc); loc[1] / 24 }, { v -> v.getLocationInWindow(loc); loc[0] }))
+        val i = sorted.indexOf(focused)
+        val target = sorted.getOrNull(if (i < 0) 0 else i + step)
+        if (target != null) {
+            target.requestFocusFromTouch()
+            (target as? android.widget.ListView)?.let { lv -> if (lv.count > 0) lv.setSelection(if (step > 0) 0 else lv.count - 1) }
+        }
+        return true
+    }
+
+    /** Zurück-Taste (Drehknopf/Lenkrad): Liste eine Seite zurück bzw. schließen, YouTube eine Seite zurück. */
+    private fun backKey(): Boolean {
+        if (live.browser.isOpen) {
+            if (live.browser.canGoBack) {
+                live.browser.back()
+                root.post { live.browser.focusContent() }
+            } else if (live.stopped) {
+                return false
+            } else {
+                live.browser.close()
+            }
+            return true
+        }
+        if (live.youtubeActive) {
+            if (!live.youtube.back()) live.closeYouTube()
+            return true
+        }
+        return false
+    }
+
+    /**
+     * Lenkradtasten bei TV-Sendern: Mitte öffnet die Senderliste (laufender Sender markiert), Rollen blättert darin,
+     * nochmal Mitte wählt den markierten Sender. Ohne offene Liste schaltet Rollen wie gewohnt den Sender um.
+     */
+    // per Lenkrad geöffnete Senderliste schließt nach kurzer Zeit ohne Eingabe (Zurück gibt Android Auto nicht weiter)
+    private val closeSteeringList = Runnable { if (live.browser.isOpen && !live.stopped) live.browser.close() }
+
+    private fun steeringKey(key: String): Boolean {
+        if (live.youtubeActive || live.mediaActive || live.stopped) return false
+        handler.removeCallbacks(closeSteeringList)
+        if (!live.browser.isOpen) {
+            if (key != "ok") return false
+            live.browser.showChannels()
+            // Liste kann noch laden: Markierung setzen, sobald Einträge da sind
+            fun mark(tries: Int) {
+                if (!live.browser.isOpen) return
+                live.browser.steerStart()
+                if (live.browser.steerIndex == null && tries > 0) handler.postDelayed({ mark(tries - 1) }, 300)
+            }
+            root.post { mark(20) }
+            handler.postDelayed(closeSteeringList, STEERING_LIST_MS)
+            return true
+        }
+        when (key) {
+            "ok" -> {
+                if (live.browser.steerIndex == null) {
+                    live.browser.steerStart()
+                    handler.postDelayed(closeSteeringList, STEERING_LIST_MS)
+                } else {
+                    live.browser.steerSelect()
+                    // Gruppe/Unterliste geöffnet: dort weiter mit dem Lenkrad
+                    root.postDelayed({ if (live.browser.isOpen && live.browser.steerIndex == null) live.browser.steerStart() }, 400)
+                    handler.postDelayed(closeSteeringList, STEERING_LIST_MS)
+                }
+            }
+            "next" -> { live.browser.steerMove(1); handler.postDelayed(closeSteeringList, STEERING_LIST_MS) }
+            else -> { live.browser.steerMove(-1); handler.postDelayed(closeSteeringList, STEERING_LIST_MS) }
+        }
+        return true
+    }
+
+    /** YouTube, Prime Video, Disney+: Markierung in der Seite bewegen, Drücken klickt. */
+    private fun webKey(dir: String): Boolean {
+        showYtBar()
+        when (dir) {
+            "ok" -> live.youtube.activate()
+            "down", "right" -> live.youtube.navigate("next")
+            else -> live.youtube.navigate("prev")
+        }
+        return true
+    }
+
+    /** Sender bzw. Film läuft (Liste zu): hoch/runter = Sender ±1 (Film: ±30 s), Drücken = Senderliste (Film: Pause). */
+    private fun videoKey(dir: String): Boolean {
+        if (live.stopped) {
+            if (dir == "left") return false
+            live.browser.showHome()
+            root.post { live.browser.focusContent() }
+            return true
+        }
+        when (dir) {
+            "ok", "right" -> {
+                if (live.mediaActive) {
+                    live.togglePause()
+                    showControls()
+                } else {
+                    // Senderliste der laufenden Liste (Live TV, TV-Liste, Pluto …), aktueller Sender markiert
+                    live.browser.showChannels()
+                    root.post { live.browser.focusContent() }
+                }
+            }
+            "up" -> if (live.mediaActive) live.seek(30_000) else live.zap(1)
+            "down" -> if (live.mediaActive) live.seek(-30_000) else live.zap(-1)
+            else -> return false
+        }
+        return true
     }
 
     // ---------- Bedienleiste ----------
@@ -281,8 +462,12 @@ class TtProjectionActivity : CarActivity() {
         root = object : FrameLayout(context) {
             override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
                 if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN && live.youtubeActive) showYtBar()
+                if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN) live.browser.knobOff()
                 return super.dispatchTouchEvent(ev)
             }
+
+            override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean =
+                knobKey(event) || super.dispatchKeyEvent(event)
         }.apply { setBackgroundColor(Color.BLACK) }
         root.addView(live.renderer.attachView(context), FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         // Tippen irgendwo ins Bild: Bedienleiste + Infoleiste
@@ -382,6 +567,7 @@ class TtProjectionActivity : CarActivity() {
     private companion object {
         const val CONTROLS_MS = 6_000L
         const val SAFE_TOP_DP = 8
+        private const val STEERING_LIST_MS = 8_000L
     }
 }
 

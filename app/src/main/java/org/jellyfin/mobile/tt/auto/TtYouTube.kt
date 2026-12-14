@@ -93,9 +93,39 @@ class TtYouTube {
         return true
     }
 
-    fun togglePlay() = js("var v=document.querySelector('video'); if(v){ if(v.paused) v.play(); else v.pause(); }")
+    fun togglePlay() = js("$FIND_VIDEO if(v){ if(v.paused) v.play(); else v.pause(); }")
 
-    fun pause() = js("var v=document.querySelector('video'); if(v) v.pause();")
+    fun pause() = setPlaying(false)
+
+    fun play() = setPlaying(true)
+
+    /**
+     * Abspielen/Anhalten wie mit der Leertaste einer Tastatur: viele Player (Disney+) steuern ihr Video selbst und
+     * halten es sofort wieder an bzw. starten es neu, wenn man es direkt anfasst. Hat die Leertaste nach kurzer Zeit
+     * nichts bewirkt (Seite ohne Tastatursteuerung, z. B. YouTube mobil), wird das Video direkt gesteuert.
+     */
+    private fun setPlaying(play: Boolean) = js(
+        "$FIND_VIDEO if(v && v.paused === $play){" +
+            "var o={key:' ',code:'Space',keyCode:32,which:32,bubbles:true,composed:true,cancelable:true};" +
+            "var t=document.activeElement||document.body;" +
+            "t.dispatchEvent(new KeyboardEvent('keydown',o));t.dispatchEvent(new KeyboardEvent('keyup',o));" +
+            "setTimeout(function(){ if(v.paused === $play){ if($play) v.play(); else v.pause(); } }, 600);}",
+    )
+
+    /**
+     * Drehknopf/Richtungstasten in der Webseite: markiert das nächste anklickbare Element in Richtung [dir]
+     * ("up", "down", "left", "right"); gibt es dort keins, wird geblättert.
+     */
+    fun navigate(dir: String) = js("$NAV_JS window.__ttNav.move('$dir');")
+
+    /** Markiertes Element anklicken (ohne Markierung: Video Abspielen/Pause). */
+    fun activate() = js("$NAV_JS if(!window.__ttNav.click()){ $FIND_VIDEO if(v){ if(v.paused) v.play(); else v.pause(); } }")
+
+    /** Markierung entfernen. */
+    fun clearNav() = js("if(window.__ttNav) window.__ttNav.clear();")
+
+    /** Im laufenden Video springen (Sekunden, + = vor) – Lenkradtasten. */
+    fun seekBy(seconds: Int) = js("$FIND_VIDEO if(v && isFinite(v.currentTime)) { v.currentTime = Math.max(0, v.currentTime + ($seconds)); }")
 
     /** Blättern (Pixel der Fläche, + = nach unten). */
     fun scroll(dy: Int) {
@@ -195,6 +225,61 @@ class TtYouTube {
     }
 
     companion object {
+        /**
+         * Sucht das eigentliche Video der Seite (auch in Shadow-DOM, z. B. Disney+): bevorzugt ein laufendes,
+         * sonst das größte sichtbare – Vorschau-Clips im Hintergrund (Prime) sind kleiner bzw. stumm. Ergebnis in `v`.
+         */
+        private const val FIND_VIDEO = "var v=(function(){var all=[];(function walk(r){r.querySelectorAll('video').forEach(function(x){all.push(x)});" +
+            "r.querySelectorAll('*').forEach(function(e){if(e.shadowRoot)walk(e.shadowRoot)})})(document);" +
+            "var vis=all.filter(function(x){var b=x.getBoundingClientRect();return b.width>0&&b.height>0});" +
+            "var run=vis.filter(function(x){return !x.paused&&!x.muted});if(run.length)return run[0];" +
+            "vis.sort(function(a,b){var p=a.getBoundingClientRect(),q=b.getBoundingClientRect();return q.width*q.height-p.width*p.height});" +
+            "return vis[0]||all[0]||null})();"
+
+        /**
+         * Räumliche Navigation für Webseiten (Drehknopf/Richtungstasten): sucht sichtbare anklickbare Elemente
+         * (auch in Shadow-DOM, z. B. Disney+) und wählt das nächstgelegene in der gewünschten Richtung.
+         */
+        private val NAV_JS = """
+            if(!window.__ttNav){window.__ttNav=(function(){
+              var cur=null, SEL='a[href],button,[role=button],[role=link],[role=tab],[role=menuitem],input,[tabindex]:not([tabindex="-1"])';
+              function all(){var out=[];(function walk(r){try{r.querySelectorAll(SEL).forEach(function(e){out.push(e)});
+                r.querySelectorAll('*').forEach(function(e){if(e.shadowRoot)walk(e.shadowRoot)})}catch(x){}})(document);
+                var W=innerWidth,H=innerHeight;
+                return out.filter(function(e){var b=e.getBoundingClientRect();if(b.width<12||b.height<12)return false;
+                  if(b.bottom<0||b.top>H||b.right<0||b.left>W)return false;var s=getComputedStyle(e);
+                  return s.visibility!=='hidden'&&s.display!=='none'&&s.opacity!=='0'&&!e.disabled;});}
+              function mark(e){clear();cur=e;if(!e)return;e.__ttOld=[e.style.outline,e.style.outlineOffset];
+                e.style.outline='4px solid #F97316';e.style.outlineOffset='-4px';
+                try{e.scrollIntoView({block:'nearest',inline:'nearest'})}catch(x){}}
+              function clear(){if(cur&&cur.__ttOld){cur.style.outline=cur.__ttOld[0];cur.style.outlineOffset=cur.__ttOld[1];}cur=null;}
+              function center(b){return {x:b.left+b.width/2,y:b.top+b.height/2};}
+              function pick(dir){var c=all();if(!c.length)return null;
+                if(!cur||!cur.isConnected||c.indexOf(cur)<0){
+                  c.sort(function(a,b){var p=a.getBoundingClientRect(),q=b.getBoundingClientRect();return (p.top-q.top)||(p.left-q.left)});
+                  if(dir==='up'){return c[c.length-1];} return c[0];}
+                var o=center(cur.getBoundingClientRect()),best=null,bd=1e9;
+                c.forEach(function(e){if(e===cur||cur.contains(e)||e.contains(cur))return;var p=center(e.getBoundingClientRect());
+                  var dx=p.x-o.x,dy=p.y-o.y,main,side;
+                  if(dir==='down'){main=dy;side=Math.abs(dx)}else if(dir==='up'){main=-dy;side=Math.abs(dx)}
+                  else if(dir==='right'){main=dx;side=Math.abs(dy)}else{main=-dx;side=Math.abs(dy)}
+                  if(main<=4)return;var d=main+side*2.5;if(d<bd){bd=d;best=e}});
+                return best;}
+              function order(){return all().sort(function(a,b){var p=a.getBoundingClientRect(),q=b.getBoundingClientRect();
+                var r=Math.round(p.top/24)-Math.round(q.top/24);return r||(p.left-q.left)});}
+              function step(n){var c=order();if(!c.length)return null;var i=cur&&cur.isConnected?c.indexOf(cur):-1;
+                if(i<0)return n>0?c[0]:c[c.length-1];return c[i+n]||null;}
+              return {
+                move:function(dir){if(dir==='next'||dir==='prev'){var n=dir==='next'?1:-1;var s=step(n);if(s){mark(s);return true;}
+                    window.scrollBy({top:n*innerHeight*0.6,behavior:'smooth'});setTimeout(function(){var f=step(n);if(f)mark(f)},450);return false;}
+                  var e=pick(dir);if(e){mark(e);return true;}
+                  if(dir==='down'||dir==='up'){window.scrollBy({top:(dir==='down'?1:-1)*innerHeight*0.6,behavior:'smooth'});
+                    setTimeout(function(){var f=pick(dir);if(f)mark(f)},450);}
+                  return false;},
+                click:function(){if(!cur||!cur.isConnected)return false;var e=cur;try{e.focus()}catch(x){}e.click();return true;},
+                clear:clear};})();}
+        """.trimIndent().replace("\n", " ")
+
         const val HOME = "https://m.youtube.com"
         const val LOGIN = "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fm.youtube.com%2F"
 

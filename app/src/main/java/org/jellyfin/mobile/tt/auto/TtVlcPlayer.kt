@@ -50,7 +50,7 @@ class TtVlcPlayer(private val context: Context) {
             val p = player ?: return
             val now = android.os.SystemClock.elapsedRealtime()
             val time = runCatching { p.time }.getOrDefault(-1L)
-            if (pausedByFocus || time != lastTime) {
+            if (pausedByFocus || userPaused || time != lastTime) {
                 if (time != lastTime && lastTime >= 0 && firstFrame) onPlaying()
                 lastTime = time
                 lastProgressAt = now
@@ -81,6 +81,32 @@ class TtVlcPlayer(private val context: Context) {
 
     val isPlaying: Boolean get() = player?.isPlaying == true
 
+    /** Anhalten (Lenkradtaste/Pause-Knopf); der Stream bleibt verbunden. */
+    // vom Nutzer angehalten (Lenkradtaste/Pause-Knopf) – der Wächter wertet das nicht als Abriss
+    private var userPaused = false
+    private var lastUrl: String? = null
+
+    fun pause() {
+        val p = player ?: return
+        userPaused = true
+        p.pause()
+        // Live-Streams lassen sich in VLC oft nicht anhalten: dann den Stream trennen und beim Weiterspielen neu öffnen
+        main.postDelayed({
+            if (userPaused && player === p && p.isPlaying) {
+                Log.i(LOG_TAG, "VLC: Live-Stream nicht anhaltbar – getrennt bis „Weiter“")
+                stop()
+            }
+        }, PAUSE_CHECK_MS)
+    }
+
+    /** Nach [pause] weiterspielen. */
+    fun resume() {
+        if (!userPaused) return
+        userPaused = false
+        val p = player
+        if (p == null) lastUrl?.let(::play) else if (!p.isPlaying) p.play()
+    }
+
     private val layoutListener = View.OnLayoutChangeListener { v, _, _, _, _, _, _, _, _ -> applyWindowSize(v) }
 
     private fun vlc(): LibVLC = libVlc ?: LibVLC(
@@ -97,6 +123,8 @@ class TtVlcPlayer(private val context: Context) {
     /** [url] abspielen; das Bild geht in die zuletzt mit [setView] gesetzte Fläche. */
     fun play(url: String) {
         stop()
+        lastUrl = url
+        userPaused = false
         val p = MediaPlayer(vlc())
         player = p
         firstFrame = false
@@ -249,6 +277,7 @@ class TtVlcPlayer(private val context: Context) {
 
         // etwas mehr Puffer als 1,5 s: überbrückt kurze Funklöcher unterwegs
         private const val CACHING_MS = 3000
+        private const val PAUSE_CHECK_MS = 400L
         private const val WATCH_MS = 5_000L
         private const val STALL_MS = 20_000L
         private const val START_MS = 25_000L
