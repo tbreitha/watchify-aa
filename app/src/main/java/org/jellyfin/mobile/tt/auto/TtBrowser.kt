@@ -441,7 +441,16 @@ class TtBrowser(private val live: TtLiveController) {
         val favs = TtRadio.favorites(live.appContext)
         live.loadRadioLogos(favs.mapNotNull { it.url }) { refresh() }
         val pink = Color.rgb(0xEC, 0x48, 0x99) to Color.rgb(0x9D, 0x17, 0x4D)
-        stack.last().rows = favs.map { f ->
+        // läuft ein Sender, der noch kein Favorit ist (z. B. aus der Suche): vorne eine Kachel zum Merken
+        val current = live.currentFav()?.takeIf { live.radioActive && !live.isFavorite(it) }
+        val addRow = current?.let { c ->
+            Row("☆ ${TtRadio.cleanName(c.name)} merken", image = { live.m3uLogos[c.url]?.let { live.stationTile(c.url.orEmpty(), it) } ?: tileFav() }, key = "radio-add") {
+                live.toggleFavorite(c.copy(list = TtRadio.FAV_LIST))
+                rebuildCurrent()
+            }
+        }
+        if (current != null) live.loadRadioLogos(listOfNotNull(current.url)) { refresh() }
+        stack.last().rows = listOfNotNull(addRow) + favs.map { f ->
             Row(TtRadio.cleanName(f.name), image = { live.m3uLogos[f.url]?.let { live.stationTile(f.url.orEmpty(), it) } ?: tileRadio() }, key = RADIO_KEY + f.key) {
                 live.playFav(f, favs, TtRadio.FAV_LIST)
                 close()

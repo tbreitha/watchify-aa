@@ -1,6 +1,5 @@
 package org.jellyfin.mobile.tt.auto
 
-import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -16,7 +15,6 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
-import android.view.animation.AccelerateDecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -117,7 +115,6 @@ class TtRadioOsd(private val context: Context) {
         pivotY = dp(BAR_DP).toFloat()
         scaleY = 0.25f
     } }
-    private val animators = ArrayList<ValueAnimator>()
 
     /** Inhalt (Ränder = freier Bereich von Android Auto). */
     val content = LinearLayout(context).apply {
@@ -285,30 +282,29 @@ class TtRadioOsd(private val context: Context) {
         lyricNext.text = l.lines.getOrNull(index + 1).orEmpty()
     }
 
-    /** Pegel animieren (nur sichtbar + spielend). */
+    // Pegel: nur ca. 8 Bilder pro Sekunde (statt 60) – jedes Bild muss das Handy fürs Autodisplay kodieren und
+    // übertragen; flüssige Animation machte den DHU/Funkadapter träge (Klicks kamen verspätet an)
+    private val meterHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var meterOn = false
+    private val meterTick = object : Runnable {
+        override fun run() {
+            if (!meterOn) return
+            bars.forEach { it.scaleY = 0.2f + kotlin.random.Random.nextFloat() * 0.8f }
+            meterHandler.postDelayed(this, METER_MS)
+        }
+    }
+
+    /** Pegel bewegen (nur sichtbar + spielend). */
     fun animate(on: Boolean) {
-        if (on == animators.isNotEmpty()) return
-        if (!on) {
-            animators.forEach { it.cancel() }
-            animators.clear()
-            bars.forEach { it.scaleY = 0.25f }
-            return
-        }
-        bars.forEachIndexed { i, bar ->
-            animators += ValueAnimator.ofFloat(0.2f, 1f, 0.45f, 0.85f, 0.3f).apply {
-                duration = 700L + (i * 173L) % 500L
-                startDelay = i * 90L
-                repeatCount = ValueAnimator.INFINITE
-                repeatMode = ValueAnimator.REVERSE
-                interpolator = AccelerateDecelerateInterpolator()
-                addUpdateListener { bar.scaleY = it.animatedValue as Float }
-                start()
-            }
-        }
+        if (on == meterOn) return
+        meterOn = on
+        meterHandler.removeCallbacks(meterTick)
+        if (on) meterHandler.post(meterTick) else bars.forEach { it.scaleY = 0.25f }
     }
 
     private companion object {
         const val BAR_COUNT = 7
+        const val METER_MS = 125L
         const val BAR_DP = 22
         const val ART_DP = 240
     }
