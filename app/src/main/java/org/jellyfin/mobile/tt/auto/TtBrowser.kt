@@ -456,7 +456,14 @@ class TtBrowser(private val live: TtLiveController) {
                 live.playFav(f, favs, TtRadio.FAV_LIST)
                 close()
             }
-        } + listOf(
+        } + listOfNotNull(
+            // laufender Sender ist Favorit: am Schluss eine Kachel zum Entfernen
+            live.currentFav()?.takeIf { live.radioActive && live.isFavorite(it) }?.let { c ->
+                Row("★ ${TtRadio.cleanName(c.name)} entfernen", image = { tileFav() }, key = "radio-remove") {
+                    live.toggleFavorite(c)
+                    rebuildCurrent()
+                }
+            },
             Row("Suchen", image = { live.tile(R.drawable.ic_tt_search, pink.first, pink.second) }, key = "radio-search") { onSearch() },
             Row("Senderliste", image = { live.tile(R.drawable.ic_tt_list, Color.rgb(0xF9, 0x73, 0x16), Color.rgb(0xC2, 0x41, 0x0C)) }, browsable = true, key = "radio-list") {
                 showRadioBrowse()

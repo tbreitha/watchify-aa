@@ -109,7 +109,8 @@ object TtRadio {
      * (z. B. Paloma: weiße Fläche mit Schrift), bleiben unverändert.
      */
     fun trimWhiteMargin(b: android.graphics.Bitmap): android.graphics.Bitmap {
-        val n = 64
+        // feines Raster: auch schmale Ränder (Antenne Bayern: ~2 % je Seite) erkennen
+        val n = 200
         val small = android.graphics.Bitmap.createScaledBitmap(b, n, n, true)
         fun white(x: Int, y: Int): Boolean {
             val c = small.getPixel(x, y)
@@ -121,11 +122,16 @@ object TtRadio {
         if (r < 0) return b
         val inset = minOf(l, t, n - 1 - r, n - 1 - btm)
         if (inset < 2) return b
+        // ein Rasterpunkt nach innen: kein heller Saum (Kantenglättung) an den Rändern
+        l += 1; t += 1; r -= 1; btm -= 1
         // Rand des Inneren (2 Pixel nach innen, wegen runder Ecken) muss fast überall farbig sein
         var edge = 0; var colored = 0
-        for (x in l..r) for (y in listOf(t + 1, btm - 1)) { edge++; if (!white(x, y)) colored++ }
-        for (y in t..btm) for (x in listOf(l + 1, r - 1)) { edge++; if (!white(x, y)) colored++ }
+        for (x in l..r) for (y in listOf(t + 3, btm - 3)) { edge++; if (!white(x, y)) colored++ }
+        for (y in t..btm) for (x in listOf(l + 3, r - 3)) { edge++; if (!white(x, y)) colored++ }
         if (colored < edge * 0.85) return b
+        // nur fast quadratische Innenflächen (sonst würde die Kachel danach seitlich etwas abschneiden)
+        val ratio = (r - l + 1).toFloat() / (btm - t + 1)
+        if (ratio !in 0.95f..1.05f) return b
         val sx = b.width.toFloat() / n
         val sy = b.height.toFloat() / n
         val cx = ((l + 0.5f) * sx).toInt().coerceIn(0, b.width - 1)
