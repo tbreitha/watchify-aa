@@ -168,6 +168,60 @@ class NativeInterface(private val context: Context) : KoinComponent {
         emitEvent(ActivityEvent.OpenDownloads)
     }
 
+    /** Tuner-Tags: Radio-Ansicht öffnen (Eintrag „Radio“ im Seitenmenü der Jellyfin-Oberfläche). */
+    @JavascriptInterface
+    fun openRadio() {
+        context.startActivity(
+            android.content.Intent(context, org.jellyfin.mobile.tt.radio.TtRadioActivity::class.java)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+    }
+
+    // Tuner-Tags: Radio-Seite der Weboberfläche spielt über den nativen Player (Benachrichtigung, Widget, Bluetooth)
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+
+    @JavascriptInterface
+    fun ttRadioPlay(json: String) {
+        val o = runCatching { org.json.JSONObject(json) }.getOrNull() ?: return
+        val url = o.optString("url").takeIf { it.startsWith("http") } ?: return
+        val tags = o.optJSONArray("tags")?.let { a -> (0 until a.length()).map { a.optString(it) }.filter { it.isNotBlank() } }.orEmpty()
+        val station = org.jellyfin.mobile.tt.auto.TtRadio.Station(
+            uuid = o.optString("uuid"),
+            name = o.optString("name").ifBlank { url },
+            url = url,
+            logo = o.optString("logo").takeIf { it.startsWith("http") },
+            tags = tags,
+            country = o.optString("country").takeIf { it.isNotBlank() && it != "null" },
+            codec = o.optString("codec").takeIf { it.isNotBlank() && it != "null" },
+            bitrate = o.optInt("bitrate"),
+            homepage = o.optString("homepage").takeIf { it.startsWith("http") },
+        )
+        main.post { org.jellyfin.mobile.tt.radio.TtRadioPlayback.play(context, station) }
+    }
+
+    @JavascriptInterface
+    fun ttRadioToggle() {
+        main.post { org.jellyfin.mobile.tt.radio.TtRadioPlayback.toggle(context) }
+    }
+
+    @JavascriptInterface
+    fun ttRadioStop() {
+        main.post { org.jellyfin.mobile.tt.radio.TtRadioPlayback.stop() }
+    }
+
+    @JavascriptInterface
+    fun ttRadioState(): String {
+        val s = org.jellyfin.mobile.tt.radio.TtRadioPlayback.state.value
+        return org.json.JSONObject()
+            .put("url", s.station?.url ?: "")
+            .put("title", s.title ?: org.json.JSONObject.NULL)
+            .put("logo", s.logo ?: org.json.JSONObject.NULL)
+            .put("cover", s.cover ?: org.json.JSONObject.NULL)
+            .put("playing", s.playing)
+            .put("buffering", s.buffering)
+            .toString()
+    }
+
     @JavascriptInterface
     fun openClientSettings() {
         emitEvent(ActivityEvent.OpenSettings)

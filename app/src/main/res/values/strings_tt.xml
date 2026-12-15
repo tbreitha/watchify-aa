@@ -2,5 +2,7 @@
 <resources>
     <!-- Tuner-Tags: Android Auto (bewusst deutsch, nicht übersetzt) -->
     <string name="tt_auto_name" translatable="false">Watchify Vollbild</string>
+    <string name="tt_radio_name" translatable="false">Watchify Radio</string>
+    <string name="tt_radio_widget_description" translatable="false">Radio-Favoriten: Sender, laufender Titel, Play/Pause und Wechsel zwischen den Favoriten</string>
     <string name="tt_auto_name_split" translatable="false">Watchify</string>
 </resources>

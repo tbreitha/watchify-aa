@@ -59,6 +59,9 @@ die Bedienung am Autodisplay.
 - **Internetradio:** über 50.000 Sender (radio-browser.info) – Favoriten als große Logo-Kacheln (gedrückt halten zum
   Sortieren), Suche, Genres, beliebte Sender; Radio-Anzeige mit Albumcover, Titel, Interpret und mitlaufenden Lyrics
   (lrclib.net). Auf der Medienkarte von Android Auto: Play/Pause, Weiter/Zurück wechselt zwischen den Favoriten.
+- **Radio auf Handy und Tablet:** eigenes Symbol „Watchify Radio“ (auch unter Einstellungen → Radio) mit Favoriten-Raster, Suche,
+  Lyrics und Hintergrundwiedergabe (Benachrichtigung, Bluetooth-Tasten) – auch ohne Jellyfin-Server; dazu ein **Widget** für den
+  Startbildschirm. Mit Tuner-Tags-Server ab tunertags31 spielt auch die Radio-Seite der Weboberfläche über den Handy-Player.
 - **Mediatheken:** ARD, ZDF, RTL+ (mit eigenem Abo), Joyn – Live-Sender und Mediathek, jeweils mit **Suche**.
 - **Prime Video** und **Disney+** über den offiziellen Web-Player mit dem eigenen Abo (Anmeldung einmal am Handy).
   Die Entschlüsselung übernimmt Android selbst, es wird nichts umgangen. Netflix geht auf diesem Weg nicht.

@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Tuner-Tags: Radio-Widget (Logo/Cover, Sender, Titel, Zurück/Play/Weiter) -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/tt_radio_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/tt_radio_widget_bg"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:padding="8dp">
+
+    <ImageView
+        android:id="@+id/tt_radio_art"
+        android:layout_width="64dp"
+        android:layout_height="64dp"
+        android:background="@drawable/tt_radio_widget_art_bg"
+        android:clipToOutline="true"
+        android:contentDescription="Cover"
+        android:scaleType="centerCrop"
+        android:src="@drawable/ic_tt_radio" />
+
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="10dp"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/tt_radio_station"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="Watchify Radio"
+            android:textColor="#FFFFFF"
+            android:textSize="15sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tt_radio_title"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="2"
+            android:text="Tippen zum Öffnen"
+            android:textColor="#D1D5DB"
+            android:textSize="13sp" />
+    </LinearLayout>
+
+    <ImageButton
+        android:id="@+id/tt_radio_prev"
+        android:layout_width="40dp"
+        android:layout_height="48dp"
+        android:background="@android:color/transparent"
+        android:contentDescription="Vorheriger Favorit"
+        android:scaleType="centerInside"
+        android:src="@drawable/ic_tt_prev"
+        android:tint="#FFFFFF" />
+
+    <ImageButton
+        android:id="@+id/tt_radio_play"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:background="@drawable/tt_radio_widget_play_bg"
+        android:contentDescription="Play/Pause"
+        android:padding="12dp"
+        android:scaleType="centerInside"
+        android:src="@drawable/ic_tt_play"
+        android:tint="#FFFFFF" />
+
+    <ImageButton
+        android:id="@+id/tt_radio_next"
+        android:layout_width="40dp"
+        android:layout_height="48dp"
+        android:background="@android:color/transparent"
+        android:contentDescription="Nächster Favorit"
+        android:scaleType="centerInside"
+        android:src="@drawable/ic_tt_next"
+        android:tint="#FFFFFF" />
+</LinearLayout>
