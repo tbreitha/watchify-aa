@@ -25,7 +25,7 @@ object TtRadio {
     private const val MAX_STORED = 400
     private const val LIMIT = 150
     // Logo-Prüfung: bei verbesserter Ersatzsuche erhöhen (dann wird neu gesucht)
-    private const val LOGO_CHECK_VERSION = 3
+    private const val LOGO_CHECK_VERSION = 4
 
     // Spiegel der Datenbank (wechseln, wenn einer nicht antwortet)
     private val SERVERS = listOf("de1", "de2", "fi1", "at1").map { "https://$it.api.radio-browser.info" }
@@ -103,6 +103,41 @@ object TtRadio {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_STATIONS, o.toString()).apply()
     }
 
+    /**
+     * Weißen Rand um ein Logo abschneiden (z. B. Antenne Bayern: blau-gelbe Fläche auf Weiß), damit es die Kachel
+     * füllt. Nur wenn innen eine fast durchgehend farbige Fläche bleibt – Logos, deren Weiß zum Motiv gehört
+     * (z. B. Paloma: weiße Fläche mit Schrift), bleiben unverändert.
+     */
+    fun trimWhiteMargin(b: android.graphics.Bitmap): android.graphics.Bitmap {
+        val n = 64
+        val small = android.graphics.Bitmap.createScaledBitmap(b, n, n, true)
+        fun white(x: Int, y: Int): Boolean {
+            val c = small.getPixel(x, y)
+            return android.graphics.Color.alpha(c) < 40 ||
+                (android.graphics.Color.red(c) > 235 && android.graphics.Color.green(c) > 235 && android.graphics.Color.blue(c) > 235)
+        }
+        var l = n; var t = n; var r = -1; var btm = -1
+        for (y in 0 until n) for (x in 0 until n) if (!white(x, y)) { l = minOf(l, x); r = maxOf(r, x); t = minOf(t, y); btm = maxOf(btm, y) }
+        if (r < 0) return b
+        val inset = minOf(l, t, n - 1 - r, n - 1 - btm)
+        if (inset < 2) return b
+        // Rand des Inneren (2 Pixel nach innen, wegen runder Ecken) muss fast überall farbig sein
+        var edge = 0; var colored = 0
+        for (x in l..r) for (y in listOf(t + 1, btm - 1)) { edge++; if (!white(x, y)) colored++ }
+        for (y in t..btm) for (x in listOf(l + 1, r - 1)) { edge++; if (!white(x, y)) colored++ }
+        if (colored < edge * 0.85) return b
+        val sx = b.width.toFloat() / n
+        val sy = b.height.toFloat() / n
+        val cx = ((l + 0.5f) * sx).toInt().coerceIn(0, b.width - 1)
+        val cy = ((t + 0.5f) * sy).toInt().coerceIn(0, b.height - 1)
+        val cw = ((r - l) * sx).toInt().coerceIn(1, b.width - cx)
+        val ch = ((btm - t) * sy).toInt().coerceIn(1, b.height - cy)
+        return android.graphics.Bitmap.createBitmap(b, cx, cy, cw, ch)
+    }
+
+    /** Eigenen Sender (nicht in radio-browser.info, z. B. von TuneIn) merken. */
+    fun addCustom(context: Context, station: Station) = remember(context.applicationContext, listOf(station))
+
     /** Ist [url] ein Radiosender (gefunden oder gespielt)? */
     @Synchronized
     fun isRadio(context: Context, url: String?): Boolean = url != null && store(context).containsKey(url)
@@ -116,6 +151,8 @@ object TtRadio {
         Regex("""\s*[(\[][^)\]]*(mp3|aac|ogg|kbps|kbit|\d+\s*k\b|high|low|hq|lq|stream)[^)\]]*[)\]]""", RegexOption.IGNORE_CASE),
         Regex("""\s*\|\s*(mp3|aac|ogg|\d+\s*k).*$""", RegexOption.IGNORE_CASE),
         Regex("""\s+-\s+(mp3|aac)\b.*$""", RegexOption.IGNORE_CASE),
+        // „Dasding vom hr“ -> „Dasding“ (Regionalfassung der ARD-Jugendwelle)
+        Regex("""\s+vom\s+(hr|sr|swr|br|ndr|wdr|mdr|rbb)\b.*$""", RegexOption.IGNORE_CASE),
     )
 
     /** „YOU FM (mp3/high)“ -> „YOU FM“, „DLF | MP3 128k“ -> „DLF“. */
@@ -142,11 +179,15 @@ object TtRadio {
         val station = st
         val found = withContext(Dispatchers.IO) {
             fun works(c: String) = runCatching { isImage(TtM3u.download(c, 2_000_000)) }.getOrDefault(false)
-            // 1. Logo aus der Datenbank
-            station.logo?.takeIf(::works)
-                // 2. Icons, die die Homepage selbst angibt (apple-touch-icon, größtes icon, og:image)
+            // 0. eigener Sender mit ausdrücklich angegebenem Logo
+            station.logo?.takeIf { station.uuid.isBlank() && works(it) }
+                // 1. TuneIn: quadratische, randvolle Senderlogos (600 px), Treffer nur bei gleichem Namen
+                ?: tuneInLogo(station.name)?.takeIf(::works)
+                // 2. Logo aus der Datenbank
+                ?: station.logo?.takeIf(::works)
+                // 3. Icons, die die Homepage selbst angibt (apple-touch-icon, größtes icon, og:image)
                 ?: station.homepage?.let { homepageIcons(it) }?.firstOrNull(::works)
-                // 3. Logo eines gleichnamigen Eintrags (z. B. anderes Programm desselben Senders)
+                // 4. Logo eines gleichnamigen Eintrags (z. B. anderes Programm desselben Senders)
                 ?: sameNameLogos(station).firstOrNull(::works)
         }
         remember(context.applicationContext, listOf(Station(st.uuid, st.name, st.url, found, st.tags, st.country, st.codec, st.bitrate, st.homepage, true)))
@@ -171,6 +212,24 @@ object TtRadio {
         }.sortedByDescending { it.first }.map { it.second }.distinct().take(3).toList()
         icons + listOfNotNull(META_OG.find(html)?.groupValues?.get(1)?.let { java.net.URL(base, it).toString() })
     }.getOrDefault(emptyList())
+
+    private fun norm(n: String) = n.lowercase().replace(Regex("[^a-z0-9äöüß]"), "")
+
+    /**
+     * Logo von TuneIn (opml.radiotime.com, frei): Sendersuche nach Namen, nur ein Treffer mit gleichem Namen zählt.
+     * TuneIn-Profilbilder gibt es als logoq (145 px) – die große Fassung logog (600 px) wird bevorzugt.
+     */
+    private fun tuneInLogo(name: String): String? = runCatching {
+        val json = String(TtM3u.download("https://opml.radiotime.com/Search.ashx?query=${enc(name)}&render=json&types=station"), Charsets.UTF_8)
+        val body = JSONObject(json).optJSONArray("body") ?: return null
+        val want = norm(name)
+        val hit = (0 until body.length()).map { body.getJSONObject(it) }
+            .firstOrNull { it.optString("type") == "audio" && norm(it.optString("text")) == want && it.optString("image").startsWith("http") }
+            ?: return null
+        val image = hit.optString("image").replace("http://", "https://")
+        val big = Regex("/images/logoq\\.(png|jpg)").find(image)?.let { image.substringBefore("?").replace("/images/logoq.", "/images/logog.") }
+        listOfNotNull(big, image).firstOrNull { u -> runCatching { isImage(TtM3u.download(u, 3_000_000)) }.getOrDefault(false) }
+    }.getOrNull()
 
     /** Logos anderer Einträge mit gleichem (bzw. um ein Wort gekürztem) Namen. */
     private fun sameNameLogos(st: Station): List<String> {

@@ -376,7 +376,7 @@ class TtLiveController(private val context: Context, private val where: String) 
             for (u in missing) {
                 val logo = TtRadio.workingLogo(context, u) ?: continue
                 val image = runCatching { loader.execute(ImageRequest.Builder(context).data(logo).allowHardware(false).build()).image }.getOrNull() ?: continue
-                m3uLogos[u] = image.toBitmap()
+                m3uLogos[u] = TtRadio.trimWhiteMargin(image.toBitmap())
                 stationTiles.remove(u)
                 onLoaded()
             }
@@ -391,12 +391,28 @@ class TtLiveController(private val context: Context, private val where: String) 
         val size = TILE_PX
         val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = android.graphics.Canvas(bitmap)
+        val radius = size * 0.22f
+        val ratio = logo.width.toFloat() / logo.height
+        val square = ratio in 0.85f..1.18f && !hasTransparency(logo)
+        if (square) {
+            // quadratisches Logo mit eigenem Hintergrund: Kachel komplett füllen (abgerundet zugeschnitten)
+            val shader = android.graphics.BitmapShader(logo, android.graphics.Shader.TileMode.CLAMP, android.graphics.Shader.TileMode.CLAMP)
+            val scale = maxOf(size.toFloat() / logo.width, size.toFloat() / logo.height)
+            shader.setLocalMatrix(android.graphics.Matrix().apply {
+                setScale(scale, scale)
+                postTranslate((size - logo.width * scale) / 2, (size - logo.height * scale) / 2)
+            })
+            val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG).apply { this.shader = shader }
+            canvas.drawRoundRect(0f, 0f, size.toFloat(), size.toFloat(), radius, radius, p)
+            return@getOrPut bitmap
+        }
+        // breites/freigestelltes Logo: auf heller (bei weißem Logo dunkler) Fläche einpassen
         val light = isLight(logo)
         val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
             color = if (light) android.graphics.Color.rgb(0x1F, 0x29, 0x37) else android.graphics.Color.WHITE
         }
-        canvas.drawRoundRect(0f, 0f, size.toFloat(), size.toFloat(), size * 0.22f, size * 0.22f, paint)
-        val inset = size * 0.12f
+        canvas.drawRoundRect(0f, 0f, size.toFloat(), size.toFloat(), radius, radius, paint)
+        val inset = size * 0.08f
         val box = size - 2 * inset
         val scale = minOf(box / logo.width, box / logo.height)
         val w = logo.width * scale
@@ -404,6 +420,13 @@ class TtLiveController(private val context: Context, private val where: String) 
         val dst = android.graphics.RectF((size - w) / 2, (size - h) / 2, (size + w) / 2, (size + h) / 2)
         canvas.drawBitmap(logo, null, dst, android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
         bitmap
+    }
+
+    /** Hat das Logo durchsichtige Ecken (freigestellt) – dann nicht randvoll zuschneiden. */
+    private fun hasTransparency(b: Bitmap): Boolean {
+        if (!b.hasAlpha()) return false
+        val pts = listOf(0 to 0, b.width - 1 to 0, 0 to b.height - 1, b.width - 1 to b.height - 1, b.width / 2 to 0, 0 to b.height / 2)
+        return pts.count { (x, y) -> android.graphics.Color.alpha(b.getPixel(x, y)) < 200 } >= 3
     }
 
     /** Sind die sichtbaren Pixel des Logos überwiegend sehr hell (weißes Logo auf transparent)? */
@@ -564,7 +587,8 @@ class TtLiveController(private val context: Context, private val where: String) 
         directRequested = channel.url
         // aus den Favoriten gestartet: im Verlauf die eigentliche Liste des Senders merken, nicht „Favoriten“
         val origin = favOrigins[channel.url]?.takeIf { listName == favGroup } ?: listName
-        TtFavorites.played(context, channel.asFav(origin))
+        // „Zuletzt gesehen“ nur für Fernsehen, Radiosender nicht
+        if (!TtRadio.isRadio(context, channel.url)) TtFavorites.played(context, channel.asFav(origin))
         if (youtubeActive) {
             youtubeActive = false
             autoPlayer.endWeb()
@@ -761,7 +785,8 @@ class TtLiveController(private val context: Context, private val where: String) 
 
     // ohne Jellyfin-Server nur M3U-Sender (Jellyfin-Sender ließen sich nicht abspielen)
     fun favorites(): List<TtFav> = TtFavorites.favorites(context).filter { serverOnline || it.isM3u }
-    fun recent(): List<TtFav> = TtFavorites.recent(context).filter { serverOnline || it.isM3u }
+    // nur Fernsehen (ältere Einträge mit Radiosendern werden ausgeblendet)
+    fun recent(): List<TtFav> = TtFavorites.recent(context).filter { (serverOnline || it.isM3u) && !(it.isM3u && TtRadio.isRadio(context, it.url)) }
 
     /** Jellyfin-Sender zu Favoriten/Verlauf laden (laufende Sendung, Logo). */
     fun loadFavChannels(favs: List<TtFav>, onLoaded: (Map<UUID, BaseItemDto>) -> Unit) {

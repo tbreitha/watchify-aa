@@ -20,7 +20,35 @@ class TtRadioLinkActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val uuids = intent?.data?.getQueryParameter("uuids").orEmpty().split(',').map { it.trim() }.filter { it.length in 8..64 }
+        val data = intent?.data
+        // eigener Sender mit Stream-Adresse: watchify://radio/add?name=…&url=…[&homepage=…][&tags=…][&replace=<alte Stream-Adresse>]
+        val streamUrl = data?.getQueryParameter("url")?.takeIf { it.startsWith("http") }
+        val streamName = data?.getQueryParameter("name")?.trim()?.takeIf { it.isNotBlank() }
+        if (streamUrl != null && streamName != null) {
+            val station = TtRadio.Station(
+                uuid = "",
+                name = streamName,
+                url = streamUrl,
+                logo = data.getQueryParameter("logo")?.takeIf { it.startsWith("http") },
+                tags = data.getQueryParameter("tags").orEmpty().split(',').map { it.trim() }.filter { it.isNotBlank() },
+                country = data.getQueryParameter("country") ?: "Deutschland",
+                codec = data.getQueryParameter("codec") ?: "MP3",
+                bitrate = data.getQueryParameter("bitrate")?.toIntOrNull() ?: 0,
+                homepage = data.getQueryParameter("homepage")?.takeIf { it.startsWith("http") },
+            )
+            TtRadio.addCustom(applicationContext, station)
+            val fav = station.channel(0).asFav(TtRadio.FAV_LIST)
+            val old = data.getQueryParameter("replace")
+            val text = when {
+                old != null && TtFavorites.replace(applicationContext, old, fav) -> "Radio: ${station.name} ersetzt den alten Sender"
+                TtFavorites.isFavorite(applicationContext, fav) -> "Radio: ${station.name} ist schon Favorit"
+                else -> { TtFavorites.toggle(applicationContext, fav); "Radio: ${station.name} als Favorit hinzugefügt" }
+            }
+            Toast.makeText(applicationContext, text, Toast.LENGTH_LONG).show()
+            finish()
+            return
+        }
+        val uuids = data?.getQueryParameter("uuids").orEmpty().split(',').map { it.trim() }.filter { it.length in 8..64 }
         if (uuids.isEmpty()) {
             finish()
             return

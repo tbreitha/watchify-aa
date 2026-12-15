@@ -39,6 +39,7 @@ class TtBrowser(private val live: TtLiveController) {
         /** Übersicht immer in so vielen Reihen (auf jedem Autodisplay gleich, linksbündig). */
         const val GRID_ROWS = 3
         const val RADIO_TILE_DP = 150
+        const val FIXED_ROWS = 3
         const val RADIO_KEY = "radio:"
 
         /** Stichworte im Kategorienamen -> Symbol (erste passende Zeile gewinnt). */
@@ -468,14 +469,7 @@ class TtBrowser(private val live: TtLiveController) {
     private fun showRadioBrowse() {
         push(Page("Senderliste", Kind.RADIO))
         val ctx = live.appContext
-        val recent = live.recent().filter { it.isM3u && TtRadio.isRadio(ctx, it.url) }
         stack.last().rows = listOfNotNull(
-            recent.takeIf { it.isNotEmpty() }?.let {
-                Row("Zuletzt gehört", it.take(3).joinToString(", ") { f -> f.name }, image = { tileRecent() }, browsable = true) {
-                    push(Page("Zuletzt gehört", Kind.RADIO))
-                    fillFavs(stack.last(), it, "${TtRadio.LIST_NAME} · Zuletzt gehört", withToggle = true)
-                }
-            },
             Row("Beliebt in Deutschland", "Die meistgehörten Sender", image = { live.tile(R.drawable.ic_tt_radio, Color.rgb(0xF9, 0x73, 0x16), Color.rgb(0xC2, 0x41, 0x0C)) }, browsable = true) {
                 showRadioStations("Beliebt in Deutschland") { TtRadio.top(ctx) }
             },
@@ -1058,6 +1052,9 @@ class TtBrowser(private val live: TtLiveController) {
         override fun generateDefaultLayoutParams(): LayoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
 
         var labelPx = 0
+        // Innenabstand der Kachel (fillGrid: 8 dp) und kleiner Abstand zwischen Spalten – für die Spaltenzahl
+        private val cellPad = (8 * resources.displayMetrics.density).toInt()
+        private val cellGap = (4 * resources.displayMetrics.density).toInt()
         /** Höchstgröße des Symbols – wenige Kacheln werden nicht riesig. */
         var maxImagePx = Int.MAX_VALUE
         private var cols = 1
@@ -1087,8 +1084,16 @@ class TtBrowser(private val live: TtLiveController) {
             val iw = w - paddingLeft - paddingRight
             val ih = h - paddingTop - paddingBottom
             choose()
-            val cw = iw / cols
+            var cw = iw / cols
             cellH = if (fixedCols > 0) minOf(cw, maxImagePx) + labelPx else minOf(ih / rows, maxImagePx + labelPx)
+            if (fixedCols > 0) {
+                // so viele Spalten, dass 3 Reihen untereinander auf die Fläche passen
+                val img = (ih / FIXED_ROWS - labelPx - cellPad * 2).coerceAtLeast(1)
+                val wanted = ((iw / (img + cellPad * 2 + cellGap)).coerceAtLeast(fixedCols))
+                if (wanted != cols) { cols = wanted; rows = (childCount.coerceAtLeast(1) + cols - 1) / cols }
+                cellH = ih / FIXED_ROWS
+                cw = iw / cols
+            }
             maxScroll = if (fixedCols > 0) (rows * cellH - ih).coerceAtLeast(0) else 0
             if (scrollY > maxScroll) scrollTo(0, maxScroll)
             for (i in 0 until childCount) {

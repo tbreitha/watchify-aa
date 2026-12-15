@@ -92,6 +92,16 @@ object TtFavorites {
         write(context, KEY_FAVORITES, others + radio.distinctBy { it.key })
     }
 
+    /** Favorit mit Schlüssel [oldKey] an seiner Stelle durch [fav] ersetzen; false = nicht gefunden. */
+    fun replace(context: Context, oldKey: String, fav: TtFav): Boolean {
+        val list = favorites(context).toMutableList()
+        val i = list.indexOfFirst { it.key == oldKey }
+        if (i < 0) return false
+        list[i] = fav
+        write(context, KEY_FAVORITES, list.distinctBy { it.key })
+        return true
+    }
+
     fun move(context: Context, from: Int, to: Int) {
         val list = favorites(context).toMutableList()
         if (from !in list.indices || to !in list.indices) return

@@ -658,7 +658,7 @@ class TtSurfaceRenderer(
             val image = SingletonImageLoader.get(carContext).execute(
                 ImageRequest.Builder(carContext).data(url).allowHardware(false).build(),
             ).image ?: return@launch
-            logoBitmap = image.toBitmap()
+            logoBitmap = image.toBitmap().let { if (radio != null) TtRadio.trimWhiteMargin(it) else it }
             if (radio != null && radioCover == null && coverMissing) onRadioArt(logoBitmap)
             applyState()
         }

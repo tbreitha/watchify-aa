@@ -248,8 +248,10 @@ class TtRadioOsd(private val context: Context) {
             badge.visibility = if (logo != null) View.VISIBLE else View.GONE
             backdrop.setImageBitmap(cover)
         } else {
-            art.scaleType = ImageView.ScaleType.FIT_CENTER
-            val pad = dp(18)
+            // quadratisches Logo mit Hintergrund: randvoll; sonst mit Rand eingepasst
+            val square = logo != null && logo.width.toFloat() / logo.height in 0.85f..1.18f && !logo.hasAlpha()
+            art.scaleType = if (square) ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.FIT_CENTER
+            val pad = if (square) 0 else dp(18)
             art.setPadding(pad, pad, pad, pad)
             if (logo != null) art.setImageBitmap(logo) else art.setImageResource(R.drawable.ic_tt_radio).also { art.setColorFilter(Color.WHITE) }
             if (logo != null) art.clearColorFilter()
