@@ -48,11 +48,14 @@ class TtProjectionActivity : CarActivity() {
     private lateinit var prevButton: ImageButton
     private lateinit var nextButton: ImageButton
     private lateinit var lockButton: ImageButton
+    private lateinit var aspectButton: View
     private lateinit var ytBar: LinearLayout
     private lateinit var searchBar: LinearLayout
     private lateinit var searchText: TtCarEditText
     private val handler = Handler(Looper.getMainLooper())
     private val hideControls = Runnable {
+        // Radio: kein Bild, das frei bleiben muss -> Bedienleiste bleibt stehen (sonst Tippen ins Leere)
+        if (radioControls()) return@Runnable
         controls.visibility = View.GONE
         if (::ytBar.isInitialized) ytBar.visibility = View.GONE
     }
@@ -337,6 +340,8 @@ class TtProjectionActivity : CarActivity() {
         }
     }
 
+    private fun radioControls(): Boolean = ::live.isInitialized && live.radioActive && !live.browser.isOpen
+
     private fun showControls() {
         updatePause()
         controls.visibility = View.VISIBLE
@@ -419,6 +424,11 @@ class TtProjectionActivity : CarActivity() {
         prevButton.setImageResource(if (audio) R.drawable.ic_tt_prev else R.drawable.ic_tt_rewind)
         nextButton.setImageResource(if (audio) R.drawable.ic_tt_next else R.drawable.ic_tt_forward)
         if (live.browser.isOpen) hideControls.run()
+        // Radio: Leiste immer da, Bildformat ohne Sinn; OSD rückt über die Leiste
+        val radio = radioControls()
+        if (::aspectButton.isInitialized) aspectButton.visibility = if (live.radioActive) View.GONE else View.VISIBLE
+        if (radio && controls.visibility != View.VISIBLE) showControls()
+        live.renderer.setRadioReserve(if (radio) dp(76 + 16 + 24) else 0)
     }
 
     /** Suche: Textfeld oben, Eingabe über die Tastatur von Android Auto (nur im Stand). */
@@ -463,6 +473,11 @@ class TtProjectionActivity : CarActivity() {
             override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
                 if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN && live.youtubeActive) showYtBar()
                 if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN) live.browser.knobOff()
+                // jede Berührung hält die Bedienleiste offen (Zeit läuft neu)
+                if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN && ::controls.isInitialized && controls.visibility == View.VISIBLE) {
+                    handler.removeCallbacks(hideControls)
+                    handler.postDelayed(hideControls, CONTROLS_MS)
+                }
                 return super.dispatchTouchEvent(ev)
             }
 
@@ -500,7 +515,8 @@ class TtProjectionActivity : CarActivity() {
             tvButtons.forEach(::add)
             mediaButtons.forEach(::add)
             // Mediathek, YouTube usw. über Stopp -> Übersicht; Fahrt-Sperre wird am Handy eingestellt
-            add(button(R.drawable.ic_tt_aspect, "Bildformat") { live.cycleScale() })
+            aspectButton = button(R.drawable.ic_tt_aspect, "Bildformat") { live.cycleScale() }
+            add(aspectButton)
         }
         updateLock()
         mediaButtons.forEach { it.visibility = View.GONE }
@@ -565,7 +581,7 @@ class TtProjectionActivity : CarActivity() {
     }
 
     private companion object {
-        const val CONTROLS_MS = 6_000L
+        const val CONTROLS_MS = 10_000L
         const val SAFE_TOP_DP = 8
         private const val STEERING_LIST_MS = 8_000L
     }

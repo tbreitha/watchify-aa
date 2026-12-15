@@ -86,6 +86,12 @@ object TtFavorites {
         write(context, KEY_FAVORITES, favorites(context).filter { it.key !in keys })
     }
 
+    /** Radio-Favoriten ersetzen (Reihenfolge wie [radio]); übrige Favoriten bleiben, wie sie sind. */
+    fun setRadio(context: Context, radio: List<TtFav>, isRadio: (TtFav) -> Boolean) {
+        val others = favorites(context).filterNot(isRadio)
+        write(context, KEY_FAVORITES, others + radio.distinctBy { it.key })
+    }
+
     fun move(context: Context, from: Int, to: Int) {
         val list = favorites(context).toMutableList()
         if (from !in list.indices || to !in list.indices) return

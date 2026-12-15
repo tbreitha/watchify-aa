@@ -75,10 +75,34 @@ class TtSurfaceRenderer(
     private val clockTick = object : Runnable {
         override fun run() {
             views?.clock?.text = java.time.LocalTime.now().format(clockFormat)
+            views?.radio?.clock?.text = views?.clock?.text
+            if (radio != null) views?.radio?.lyricsTick(System.currentTimeMillis() - radioTitleAt)
             if (media != null) applyMediaProgress()
-            if (infoVisible || media != null) handler.postDelayed(this, 1_000)
+            if (infoVisible || media != null || radio != null) handler.postDelayed(this, 1_000)
         }
     }
+
+    // Radio (null = kein Radio): Sender, Liste, laufender Titel (ICY), Cover zum Titel, Favorit
+    private var radio: TtRadio.Station? = null
+    private var radioList = ""
+    private var radioTitle: String? = null
+    private var radioFav = false
+    private var radioCover: android.graphics.Bitmap? = null
+    private var coverJob: Job? = null
+    private var radioPlaying = false
+
+    /** Neuer Titel eines Radiosenders (ICY-Metadaten), null = keiner. */
+    var onRadioTitle: (String?) -> Unit = {}
+
+    /** Bild zum laufenden Radio (Cover des Titels, sonst Senderlogo) – für die Medienkarte. */
+    var onRadioArt: (android.graphics.Bitmap?) -> Unit = {}
+
+    private var radioLyrics: TtRadio.Lyrics? = null
+    private var radioTitleAt = 0L
+    private var lyricsJob: Job? = null
+
+    // Cover-Suche zum laufenden Titel ohne Ergebnis (oder kein Titel) -> Senderlogo auf die Medienkarte
+    private var coverMissing = true
 
     /** Listen über dem Bild (Sender, Mediathek); wird bei jeder neuen Fläche eingehängt. */
     var browser: TtBrowser? = null
@@ -135,6 +159,21 @@ class TtSurfaceRenderer(
 
     private val videoListener = object : Player.Listener {
         override fun onRenderedFirstFrame() = hideLoading()
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (radio == null) return
+            radioPlaying = isPlaying
+            applyState()
+        }
+
+        // Radio: „Interpret - Titel“ aus dem Stream (ICY)
+        override fun onMetadata(metadata: androidx.media3.common.Metadata) {
+            if (radio == null) return
+            for (i in 0 until metadata.length()) {
+                val icy = metadata.get(i) as? androidx.media3.extractor.metadata.icy.IcyInfo ?: continue
+                setRadioTitle(icy.title?.trim()?.takeIf { it.isNotBlank() && !it.equals(radio?.name, ignoreCase = true) })
+            }
+        }
 
         override fun onVideoSizeChanged(videoSize: VideoSize) {
             if (videoSize.width > 0 && videoSize.height > 0) {
@@ -278,6 +317,7 @@ class TtSurfaceRenderer(
         v.info.requestLayout()
         (v.audio.layoutParams as FrameLayout.LayoutParams).apply { setMargins(margins[0], margins[1], margins[2], margins[3]) }
         v.audio.requestLayout()
+        v.radio.setArea(margins[0], margins[1], margins[2], margins[3] + radioReserve)
         // Listen im freien Bereich (Knöpfe von Android Auto bleiben bedienbar)
         browser?.setMargins(margins[0], margins[1], margins[2], margins[3])
     }
@@ -309,6 +349,7 @@ class TtSurfaceRenderer(
     }
 
     private fun releaseDisplay() {
+        views?.radio?.animate(false)
         youtube?.detach()
         externalVideo?.invoke(null)
         views?.let {
@@ -353,6 +394,7 @@ class TtSurfaceRenderer(
 
     /** Mediathek-Element anzeigen (Titel, Fortschritt; Musik: großes Cover) bzw. zurück zu Live-TV (null). */
     fun setMedia(item: BaseItemDto?, imageUrl: String?, queueText: String? = null) {
+        clearRadio()
         media = item
         mediaQueueText = queueText
         info = null
@@ -368,6 +410,104 @@ class TtSurfaceRenderer(
         }
         loadingName = if (TtLibrary.isAudio(item)) null else TtLibrary.title(item)
         showMediaInfo()
+    }
+
+    /** Radio-OSD für [station] (bis zum nächsten [setMedia]). */
+    fun setRadio(station: TtRadio.Station, list: String, favorite: Boolean) {
+        radio = station
+        radioList = list
+        radioFav = favorite
+        radioTitle = null
+        radioCover = null
+        radioLyrics = null
+        radioPlaying = false
+        coverJob?.cancel()
+        lyricsJob?.cancel()
+        coverMissing = true
+        onRadioArt(if (station.logo == logoUrl) logoBitmap else null)
+        loadingName = null
+        info = null
+        infoVisible = false
+        handler.removeCallbacks(hideInfo)
+        if (station.logo != logoUrl) {
+            logoUrl = station.logo
+            loadLogo()
+        }
+        handler.removeCallbacks(clockTick)
+        handler.post(clockTick)
+        applyState()
+    }
+
+    // Platz unten für die Bedienleiste (Radio im geteilten Bildschirm: Leiste bleibt stehen)
+    private var radioReserve = 0
+
+    fun setRadioReserve(px: Int) {
+        if (px == radioReserve) return
+        radioReserve = px
+        applyArea()
+    }
+
+    /** Radio: Ersatzlogo nachreichen (Logo aus der Datenbank war kaputt). */
+    fun setRadioLogo(url: String) {
+        if (radio == null || url == logoUrl) return
+        logoUrl = url
+        loadLogo()
+    }
+
+    fun setRadioFavorite(favorite: Boolean) {
+        if (radio == null) return
+        radioFav = favorite
+        applyState()
+    }
+
+    private fun clearRadio() {
+        if (radio == null) return
+        radio = null
+        radioTitle = null
+        radioCover = null
+        radioLyrics = null
+        coverJob?.cancel()
+        lyricsJob?.cancel()
+        onRadioTitle(null)
+    }
+
+    private fun setRadioTitle(title: String?) {
+        if (title == radioTitle) return
+        radioTitle = title
+        radioTitleAt = System.currentTimeMillis()
+        radioCover = null
+        radioLyrics = null
+        // Medienkarte: Senderlogo nur ohne Titel bzw. wenn kein Cover gefunden wird; während der Suche kein Bild
+        coverMissing = title == null
+        onRadioTitle(title)
+        onRadioArt(if (title == null) logoBitmap else null)
+        applyState()
+        coverJob?.cancel()
+        lyricsJob?.cancel()
+        if (title == null) return
+        lyricsJob = scope.launch {
+            val l = TtRadio.lyrics(title)
+            if (radioTitle == title) {
+                radioLyrics = l
+                applyState()
+            }
+        }
+        coverJob = scope.launch {
+            val image = TtRadio.cover(title)?.let { url ->
+                runCatching {
+                    SingletonImageLoader.get(carContext).execute(ImageRequest.Builder(carContext).data(url).allowHardware(false).build()).image
+                }.getOrNull()
+            }
+            if (radioTitle != title) return@launch
+            if (image != null) {
+                radioCover = image.toBitmap()
+                onRadioArt(radioCover)
+            } else {
+                coverMissing = true
+                onRadioArt(logoBitmap)
+            }
+            applyState()
+        }
     }
 
     /** Infoleiste der Mediathek einblenden (Video: 6 s, Musik: bleibt). */
@@ -431,13 +571,16 @@ class TtSurfaceRenderer(
     private fun applyState() {
         val v = views ?: return
         val musicOnly = media?.let(TtLibrary::isAudio) == true
-        v.aspect.visibility = if (videoHidden || youtube != null || musicOnly) View.INVISIBLE else View.VISIBLE
+        val radioOn = radio != null && youtube == null && media == null
+        v.radio.root.visibility = if (radioOn) View.VISIBLE else View.GONE
+        v.radio.animate(radioOn && radioPlaying)
+        v.aspect.visibility = if (videoHidden || youtube != null || musicOnly || radioOn) View.INVISIBLE else View.VISIBLE
         v.youtube.visibility = if (youtube != null) View.VISIBLE else View.GONE
         // während der Fahrt: YouTube abdecken (Ton läuft weiter)
         v.cover.visibility = if (videoHidden && youtube != null) View.VISIBLE else View.GONE
         val shown = flashText ?: message
         // Senderliste/Übersicht halbtransparent, solange ein Bild läuft und kein Hinweis darunter steht
-        browser?.setSeeThrough(message.isNullOrBlank() && !videoHidden && youtube == null)
+        browser?.setSeeThrough(message.isNullOrBlank() && !videoHidden && youtube == null && !radioOn)
         v.message.text = shown
         v.message.visibility = if (shown.isNullOrBlank()) View.GONE else View.VISIBLE
         v.loading.visibility = if (loadingName != null) View.VISIBLE else View.GONE
@@ -469,6 +612,13 @@ class TtSurfaceRenderer(
             v.next.text = mediaQueueText
             v.next.visibility = if (mediaQueueText.isNullOrBlank()) View.GONE else View.VISIBLE
             applyMediaProgress()
+            return
+        }
+        if (radioOn) {
+            v.info.visibility = View.GONE
+            radio?.let { v.radio.show(it, radioList, radioTitle, radioPlaying, radioFav, logoBitmap, radioCover, v.clock.text) }
+            v.radio.setLyrics(radioLyrics)
+            v.radio.lyricsTick(System.currentTimeMillis() - radioTitleAt)
             return
         }
         val (c, n) = info ?: run { v.info.visibility = View.GONE; return }
@@ -509,6 +659,7 @@ class TtSurfaceRenderer(
                 ImageRequest.Builder(carContext).data(url).allowHardware(false).build(),
             ).image ?: return@launch
             logoBitmap = image.toBitmap()
+            if (radio != null && radioCover == null && coverMissing) onRadioArt(logoBitmap)
             applyState()
         }
     }
@@ -544,6 +695,7 @@ class TtSurfaceRenderer(
         val audioBar: ProgressBar,
         val audioTime: TextView,
         val audioQueue: TextView,
+        val radio: TtRadioOsd,
     )
 
     private fun buildViews(context: Context): Views {
@@ -676,8 +828,11 @@ class TtSurfaceRenderer(
             visibility = View.GONE
         }
         root.addView(audio, 1, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        // Radio: eigenes OSD (Logo/Cover, Sender, laufender Titel, Pegel) unter Listen und Hinweisen
+        val radio = TtRadioOsd(context)
+        root.addView(radio.root, 1, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         return Views(root, aspect, texture, info, logo, name, now, barRow, bar, rest, next, message, list, clock, side, divider, youtube, cover, loading,
-            loadingLogo, loadingName, audio, audioCover, audioTitle, audioSub, audioBar, audioTime, audioQueue)
+            loadingLogo, loadingName, audio, audioCover, audioTitle, audioSub, audioBar, audioTime, audioQueue, radio)
     }
 
     private fun resizeMode(mode: Int) = when (mode) {

@@ -139,6 +139,21 @@
             </intent-filter>
         </service>
         <!-- Tuner-Tags: YouTube-Anmeldung (Cookies gelten auch für YouTube im Auto) -->
+        <!-- Tuner-Tags: Radiosender per Link als Favoriten (watchify://radio/add?uuids=…) -->
+        <activity
+            android:name="org.jellyfin.mobile.tt.auto.TtRadioLinkActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="watchify" android:host="radio" android:path="/add" />
+                <data android:scheme="watchify" android:host="radio" android:path="/set" />
+            </intent-filter>
+        </activity>
         <activity
             android:name="org.jellyfin.mobile.tt.auto.TtTileOrderActivity"
             android:exported="false"

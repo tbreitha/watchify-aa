@@ -13,6 +13,7 @@ object TtTileOrder {
     val DEFAULT = listOf(
         Tile(M3U, "TV-Listen (M3U)"),
         Tile(TV, "Live TV"),
+        Tile(RADIO, "Radio"),
         Tile(RECENT, "Zuletzt gesehen"),
         Tile(LIBRARY, "Mediathek (Jellyfin)"),
         Tile(PRIME, "Prime Video"),
@@ -89,6 +90,7 @@ object TtTileOrder {
     const val NETZKINO = "netzkino"
     const val JUSTWATCH = "justwatch"
     const val FAVORITES = "favorites"
+    const val RADIO = "radio"
 
     private const val KEY_ORDER = "tile_order"
     private const val KEY_HIDDEN = "tile_hidden"

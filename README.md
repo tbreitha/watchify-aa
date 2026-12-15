@@ -14,6 +14,8 @@ Sister projects: [Watchify ATV for Android TV / Fire TV](https://github.com/tbre
 
 - **Standalone IPTV player:** your own **M3U / M3U8 playlists** with groups and **EPG** (XMLTV) – no server needed.
 - **Free TV:** Pluto TV, Samsung TV Plus, Rakuten TV with categories and programme guide.
+- **Internet radio:** over 50,000 stations (radio-browser.info) – favourites as large logo tiles, search, genres; now-playing
+  display with album cover, artist/title and lyrics; play/pause and next/previous favourite on the Android Auto media card.
 - **German broadcasters:** ARD, ZDF, RTL+ (own subscription), Joyn – live channels and on-demand with search.
 - **Streaming:** Prime Video and Disney+ via the official web player with your own subscription (decryption is done by
   Android itself, nothing is bypassed), YouTube (signed in), Netzkino, JustWatch TV.
@@ -54,6 +56,9 @@ die Bedienung am Autodisplay.
   [Jellyfin Tuner-Tags](https://github.com/tbreitha/jellyfin-tuner-tags)), Logos, laufender Sendung und Infoleiste.
 - **Eigene TV-Listen (M3U)** ganz ohne Jellyfin-Server, mit Gruppen und EPG aus der Liste (XMLTV).
 - **Kostenlose Sender:** Pluto TV, Samsung TV Plus, Rakuten TV – mit Kategorien und Programm.
+- **Internetradio:** über 50.000 Sender (radio-browser.info) – Favoriten als große Logo-Kacheln (gedrückt halten zum
+  Sortieren), Suche, Genres, beliebte Sender; Radio-Anzeige mit Albumcover, Titel, Interpret und mitlaufenden Lyrics
+  (lrclib.net). Auf der Medienkarte von Android Auto: Play/Pause, Weiter/Zurück wechselt zwischen den Favoriten.
 - **Mediatheken:** ARD, ZDF, RTL+ (mit eigenem Abo), Joyn – Live-Sender und Mediathek, jeweils mit **Suche**.
 - **Prime Video** und **Disney+** über den offiziellen Web-Player mit dem eigenen Abo (Anmeldung einmal am Handy).
   Die Entschlüsselung übernimmt Android selbst, es wird nichts umgangen. Netflix geht auf diesem Weg nicht.

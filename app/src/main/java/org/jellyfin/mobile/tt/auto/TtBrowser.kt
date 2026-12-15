@@ -38,6 +38,8 @@ class TtBrowser(private val live: TtLiveController) {
         const val MANY_TILES = 8
         /** Übersicht immer in so vielen Reihen (auf jedem Autodisplay gleich, linksbündig). */
         const val GRID_ROWS = 3
+        const val RADIO_TILE_DP = 150
+        const val RADIO_KEY = "radio:"
 
         /** Stichworte im Kategorienamen -> Symbol (erste passende Zeile gewinnt). */
         private val CATEGORY_ICONS = listOf(
@@ -103,7 +105,9 @@ class TtBrowser(private val live: TtLiveController) {
         var selection = 0
     }
 
-    private enum class Kind { HOME, CHANNELS, TAGS, LIBRARY, M3U, FAV }
+    private enum class Kind { HOME, CHANNELS, TAGS, LIBRARY, M3U, FAV, RADIO, RADIO_HOME }
+
+    private val Kind.isRadio: Boolean get() = this == Kind.RADIO || this == Kind.RADIO_HOME
 
     private val stack = ArrayList<Page>()
 
@@ -111,11 +115,11 @@ class TtBrowser(private val live: TtLiveController) {
     val isOpen: Boolean get() = stack.isNotEmpty()
 
     /** Zeigt gerade eine Mediathek mit Suche (Jellyfin, RTL+, Joyn, ARD, ZDF)? Netzkino/JustWatch TV nicht. */
-    val inLibrary: Boolean get() = stack.lastOrNull()?.let { it.kind == Kind.LIBRARY && searchable(it.node) } == true
+    val inLibrary: Boolean get() = stack.lastOrNull()?.let { (it.kind == Kind.LIBRARY && searchable(it.node)) || it.kind.isRadio } == true
 
     /** Hinweis im Suchfeld: Jellyfin-Mediathek bzw. Name des Angebots. */
     val searchHint: String
-        get() = (stack.lastOrNull()?.node as? TtNode.Vod)?.let { TtVod.source(it.source)?.name }?.let { "$it durchsuchen" }
+        get() = if (stack.lastOrNull()?.kind?.isRadio == true) "Radiosender suchen" else (stack.lastOrNull()?.node as? TtNode.Vod)?.let { TtVod.source(it.source)?.name }?.let { "$it durchsuchen" }
             ?: "Filme, Serien, Musik suchen"
 
     private fun searchable(node: TtNode?): Boolean = node !is TtNode.Vod || TtVod.source(node.source)?.searchable == true
@@ -163,6 +167,7 @@ class TtBrowser(private val live: TtLiveController) {
             TtTileOrder.RAKUTEN to Row(TtRakuten.LIST_NAME, image = { tileRakuten() }, browsable = true, key = TtTileOrder.RAKUTEN) { showFast(TtRakuten) },
             TtTileOrder.NETZKINO to Row(TtNetzkino.name, image = { tileNetzkino() }, browsable = true, key = TtTileOrder.NETZKINO) { showLibrary(TtNode.Vod(TtNetzkino.id, "", TtNetzkino.name)) },
             TtTileOrder.JUSTWATCH to Row(TtJustWatch.name, image = { tileJustWatch() }, browsable = true, key = TtTileOrder.JUSTWATCH) { showLibrary(TtNode.Vod(TtJustWatch.id, "", TtJustWatch.name)) },
+            TtTileOrder.RADIO to Row(TtRadio.LIST_NAME, image = { tileRadio() }, browsable = true, key = TtTileOrder.RADIO) { showRadio() },
             TtTileOrder.FAVORITES to live.favorites().takeIf { it.isNotEmpty() }?.let { Row("Favoriten", image = { tileFav() }, browsable = true, key = TtTileOrder.FAVORITES) { showFavorites() } },
         )
         val hidden = TtTileOrder.hidden(live.appContext)
@@ -171,6 +176,12 @@ class TtBrowser(private val live: TtLiveController) {
     }
 
     fun showChannels() {
+        // Radio läuft: zurück in die Radio-Kacheln (Favoriten), nicht in eine Liste
+        if (live.radioActive) {
+            stack.clear()
+            showRadio()
+            return
+        }
         // aus der Übersicht geöffnet: „zurück“ führt wieder dorthin
         if (stack.lastOrNull()?.kind != Kind.HOME) stack.clear()
         // läuft ein Sender aus einer TV-Liste (M3U, Pluto TV): dessen Liste zeigen, nicht die Jellyfin-Sender
@@ -271,7 +282,8 @@ class TtBrowser(private val live: TtLiveController) {
         when (page.kind) {
             Kind.CHANNELS -> { stack.removeAt(stack.size - 1); showChannels() }
             Kind.FAV -> { stack.removeAt(stack.size - 1); showFavorites() }
-            Kind.M3U -> {
+            Kind.RADIO_HOME -> { stack.removeAt(stack.size - 1); showRadio() }
+            Kind.M3U, Kind.RADIO -> {
                 page.rows = page.rows?.let { rows -> listOfNotNull(favoriteRow()) + rows.filter { it.subtitle != FAV_ROW } }
                 refresh()
             }
@@ -280,6 +292,7 @@ class TtBrowser(private val live: TtLiveController) {
     }
 
     // Kacheln der Übersicht (Farbverläufe passend zu den Diensten)
+    private fun tileRadio() = live.tile(R.drawable.ic_tt_radio, Color.rgb(0xEC, 0x48, 0x99), Color.rgb(0x6D, 0x28, 0xD9))
     private fun tileFav() = live.tile(R.drawable.ic_tt_star, Color.rgb(0xFA, 0xCC, 0x15), Color.rgb(0xCA, 0x8A, 0x04))
     private fun tileRecent() = live.tile(R.drawable.ic_tt_history, Color.rgb(0x60, 0xA5, 0xFA), Color.rgb(0x1D, 0x4E, 0xD8))
     private fun tileTv() = live.tile(R.drawable.ic_tt_tv, Color.rgb(0xFB, 0x92, 0x3C), Color.rgb(0xC2, 0x41, 0x0C))
@@ -331,6 +344,10 @@ class TtBrowser(private val live: TtLiveController) {
 
     /** „20:15–21:45  Titel · noch 37 Min.“ aus dem EPG (sobald geladen). */
     private fun m3uSubtitle(c: TtM3uChannel): String? {
+        // Radio: laufender Titel (beim gerade gespielten Sender), sonst Genre, Land, Qualität
+        TtRadio.station(live.appContext, c.url)?.let { st ->
+            return live.radioTitle?.takeIf { live.playingM3u?.third?.url == c.url } ?: st.details.ifBlank { null }
+        }
         val (now, next) = live.m3uNowNext(c)
         val item = c.asItem(now)
         val rest = TtLiveTv.remainingMinutes(item)?.let { min -> if (min < 60) "noch $min Min." else "noch ${min / 60}:${"%02d".format(min % 60)} Std." }
@@ -412,6 +429,76 @@ class TtBrowser(private val live: TtLiveController) {
         }
     }
 
+    // ---------- Radio ----------
+
+    /**
+     * Radio-Startseite: große Kacheln wie die Übersicht – zuerst die Logos der Radio-Favoriten in ihrer Reihenfolge,
+     * am Schluss immer „Suchen“ und „Senderliste“ (beliebt, Genres, zuletzt gehört).
+     */
+    fun showRadio() {
+        if (stack.lastOrNull()?.kind != Kind.HOME) stack.clear()
+        push(Page(TtRadio.LIST_NAME, Kind.RADIO_HOME))
+        val favs = TtRadio.favorites(live.appContext)
+        live.loadRadioLogos(favs.mapNotNull { it.url }) { refresh() }
+        val pink = Color.rgb(0xEC, 0x48, 0x99) to Color.rgb(0x9D, 0x17, 0x4D)
+        stack.last().rows = favs.map { f ->
+            Row(TtRadio.cleanName(f.name), image = { live.m3uLogos[f.url]?.let { live.stationTile(f.url.orEmpty(), it) } ?: tileRadio() }, key = RADIO_KEY + f.key) {
+                live.playFav(f, favs, TtRadio.FAV_LIST)
+                close()
+            }
+        } + listOf(
+            Row("Suchen", image = { live.tile(R.drawable.ic_tt_search, pink.first, pink.second) }, key = "radio-search") { onSearch() },
+            Row("Senderliste", image = { live.tile(R.drawable.ic_tt_list, Color.rgb(0xF9, 0x73, 0x16), Color.rgb(0xC2, 0x41, 0x0C)) }, browsable = true, key = "radio-list") {
+                showRadioBrowse()
+            },
+        )
+        refresh(scroll = true)
+    }
+
+    /** Freie Senderliste: zuletzt gehört, beliebt in Deutschland, Genres. */
+    private fun showRadioBrowse() {
+        push(Page("Senderliste", Kind.RADIO))
+        val ctx = live.appContext
+        val recent = live.recent().filter { it.isM3u && TtRadio.isRadio(ctx, it.url) }
+        stack.last().rows = listOfNotNull(
+            recent.takeIf { it.isNotEmpty() }?.let {
+                Row("Zuletzt gehört", it.take(3).joinToString(", ") { f -> f.name }, image = { tileRecent() }, browsable = true) {
+                    push(Page("Zuletzt gehört", Kind.RADIO))
+                    fillFavs(stack.last(), it, "${TtRadio.LIST_NAME} · Zuletzt gehört", withToggle = true)
+                }
+            },
+            Row("Beliebt in Deutschland", "Die meistgehörten Sender", image = { live.tile(R.drawable.ic_tt_radio, Color.rgb(0xF9, 0x73, 0x16), Color.rgb(0xC2, 0x41, 0x0C)) }, browsable = true) {
+                showRadioStations("Beliebt in Deutschland") { TtRadio.top(ctx) }
+            },
+            Row("Genres", TtRadio.GENRES.take(5).joinToString(", ") { it.first } + " …", image = { live.tile(R.drawable.ic_tt_music, Color.rgb(0x38, 0xBD, 0xF8), Color.rgb(0x1D, 0x4E, 0xD8)) }, browsable = true) {
+                showRadioGenres()
+            },
+        )
+        refresh(scroll = true)
+    }
+
+    private fun showRadioGenres() {
+        push(Page("Genres", Kind.RADIO))
+        stack.last().rows = TtRadio.GENRES.mapIndexed { i, (name, tag) ->
+            val (from, to) = LIST_COLORS[i % LIST_COLORS.size]
+            Row(name, image = { live.tile(R.drawable.ic_tt_radio, from, to) }, browsable = true) {
+                showRadioStations(name) { TtRadio.genre(live.appContext, tag) }
+            }
+        }
+        refresh(scroll = true)
+    }
+
+    private fun showRadioStations(title: String, load: suspend () -> List<TtRadio.Station>) {
+        push(Page(title, Kind.RADIO))
+        val page = stack.last()
+        live.loadRadio(load) { stations ->
+            page.failed = stations == null
+            val channels = stations.orEmpty().mapIndexed { i, st -> st.channel(i + 1) }
+            page.rows = if (channels.isEmpty()) emptyList() else listOfNotNull(favoriteRow()) + m3uRows("${TtRadio.LIST_NAME} · $title", channels)
+            refresh(scroll = true)
+        }
+    }
+
     /** Mediathek an Stelle [node] öffnen (Startseite: neu beginnen). */
     fun showLibrary(node: TtNode = TtNode.Root) {
         val last = stack.lastOrNull()?.kind
@@ -443,6 +530,7 @@ class TtBrowser(private val live: TtLiveController) {
     fun search(query: String) {
         if (query.isBlank()) return
         val q = query.trim()
+        if (stack.lastOrNull()?.kind?.isRadio == true) return showRadioStations("„$q“") { TtRadio.search(live.appContext, q) }
         // in RTL+, Joyn, ARD, ZDF: deren eigene Suche; sonst die Jellyfin-Mediathek
         val vod = stack.lastOrNull()?.node as? TtNode.Vod
         if (vod != null) return showLibrary(TtNode.Vod(vod.source, TtVod.SEARCH + q, "„$q“"))
@@ -607,11 +695,13 @@ class TtBrowser(private val live: TtLiveController) {
 
     /** Blättern um [dy] Pixel (+ = weiter nach unten). */
     fun scroll(dy: Int) {
+        gridView?.takeIf { it.visibility == View.VISIBLE && it.fixedCols > 0 }?.let { return it.scrollByClamped(dy) }
         listView?.smoothScrollBy(dy, 150)
     }
 
     /** Eine Bildschirmseite blättern (+1 weiter, −1 zurück). */
     fun page(step: Int) {
+        gridView?.takeIf { it.visibility == View.VISIBLE && it.fixedCols > 0 }?.let { return it.scrollByClamped(step * (it.height * 4 / 5)) }
         val lv = listView ?: return
         lv.smoothScrollBy(step * (lv.height * 4 / 5), 250)
     }
@@ -711,12 +801,22 @@ class TtBrowser(private val live: TtLiveController) {
             when (page.kind) {
                 Kind.CHANNELS -> { text = "Liste wechseln"; visibility = View.VISIBLE }
                 Kind.LIBRARY -> visibility = if (!searchable(page.node)) View.GONE else { text = "Suchen"; View.VISIBLE }
+                Kind.RADIO, Kind.RADIO_HOME -> { text = "Suchen"; visibility = View.VISIBLE }
                 Kind.TAGS, Kind.HOME, Kind.M3U, Kind.FAV -> visibility = View.GONE
             }
         }
-        val home = page.kind == Kind.HOME
+        // Übersicht und Radio-Startseite: großes Kachelraster
+        val home = page.kind == Kind.HOME || page.kind == Kind.RADIO_HOME
         listView?.visibility = if (home) View.GONE else View.VISIBLE
         gridView?.let { g ->
+            // Radio: Senderlogos in Reihen (4–6 je nach Breite), mehr Favoriten -> weitere Reihen zum Wischen
+            g.fixedCols = if (page.kind == Kind.RADIO_HOME) {
+                val d = g.resources.displayMetrics.density
+                val w = (g.width.takeIf { it > 0 } ?: g.resources.displayMetrics.widthPixels) / d
+                (w / RADIO_TILE_DP).toInt().coerceIn(4, 6)
+            } else {
+                0
+            }
             g.visibility = if (home) View.VISIBLE else View.GONE
             if (home) fillGrid(g, page.rows.orEmpty())
         }
@@ -727,6 +827,7 @@ class TtBrowser(private val live: TtLiveController) {
             text = when {
                 !page.failed -> "Hier ist nichts"
                 page.kind == Kind.M3U -> "${page.title} gerade nicht erreichbar"
+                page.kind.isRadio -> "Radio-Datenbank gerade nicht erreichbar"
                 page.node is TtNode.Vod -> "${TtVod.source((page.node as TtNode.Vod).source)?.name ?: "Angebot"} gerade nicht erreichbar"
                 else -> "Keine Verbindung zum Jellyfin-Server"
             }
@@ -788,9 +889,17 @@ class TtBrowser(private val live: TtLiveController) {
         // Halten + Ziehen ordnet die Kacheln neu (nur im Stand; im Vollbild meldet Android Auto nur Tipps, dort gibt es das nicht)
         grid.canReorder = { !live.moving && rows.all { it.key != null } }
         grid.onReordered = { keys ->
-            TtTileOrder.moveVisible(live.appContext, keys)
-            stack.lastOrNull()?.takeIf { it.kind == Kind.HOME }?.let { page ->
-                page.rows = keys.mapNotNull { k -> page.rows?.firstOrNull { it.key == k } }
+            if (stack.lastOrNull()?.kind == Kind.RADIO_HOME) {
+                // Radio: neue Reihenfolge der Favoriten speichern; „Suchen“ und „Senderliste“ bleiben am Schluss
+                val ctx = live.appContext
+                val favs = TtRadio.favorites(ctx).associateBy { RADIO_KEY + it.key }
+                TtFavorites.setRadio(ctx, keys.mapNotNull { favs[it] }) { it.isM3u && TtRadio.isRadio(ctx, it.url) }
+                rebuildCurrent()
+            } else {
+                TtTileOrder.moveVisible(live.appContext, keys)
+                stack.lastOrNull()?.takeIf { it.kind == Kind.HOME }?.let { page ->
+                    page.rows = keys.mapNotNull { k -> page.rows?.firstOrNull { it.key == k } }
+                }
             }
         }
     }
@@ -828,14 +937,37 @@ class TtBrowser(private val live: TtLiveController) {
             }
         }
 
-        private fun childAt(x: Float, y: Float, except: View? = null): View? =
-            (0 until childCount).map(::getChildAt).firstOrNull { it !== except && x >= it.left && x < it.right && y >= it.top && y < it.bottom }
+        private fun childAt(x: Float, y0: Float, except: View? = null): View? {
+            val y = y0 + scrollY
+            return (0 until childCount).map(::getChildAt).firstOrNull { it !== except && x >= it.left && x < it.right && y >= it.top && y < it.bottom }
+        }
+
+        /**
+         * Feste Spaltenzahl (Radio-Startseite): Reihen mit gleich großen Kacheln von oben, bei mehr Kacheln senkrecht
+         * wischen. 0 = Übersicht (alle Kacheln füllen die Fläche).
+         */
+        var fixedCols = 0
+            set(value) {
+                if (field != value) scrollTo(0, 0)
+                field = value
+                requestLayout()
+            }
+        private var maxScroll = 0
+        private var scrolling = false
+        private var lastY = 0f
+
+        /** Um [dy] Pixel blättern (Wischen im Vollbild, Blättern-Knöpfe). */
+        fun scrollByClamped(dy: Int) {
+            scrollTo(0, (scrollY + dy).coerceIn(0, maxScroll))
+        }
 
         override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downX = ev.x
                     downY = ev.y
+                    lastY = ev.y
+                    scrolling = false
                     dragged = null
                     pressed = childAt(ev.x, ev.y)
                     removeCallbacks(startDrag)
@@ -845,6 +977,18 @@ class TtBrowser(private val live: TtLiveController) {
                     val d = dragged
                     if (d == null) {
                         if (kotlin.math.hypot(ev.x - downX, ev.y - downY) > slop) removeCallbacks(startDrag)
+                        // feste Spalten: senkrecht wischen blättert (Kacheln bekommen ein Abbrechen statt Antippen)
+                        if (!scrolling && maxScroll > 0 && kotlin.math.abs(ev.y - downY) > slop) {
+                            scrolling = true
+                            parent?.requestDisallowInterceptTouchEvent(true)
+                            val t = android.os.SystemClock.uptimeMillis()
+                            MotionEvent.obtain(t, t, MotionEvent.ACTION_CANCEL, ev.x, ev.y, 0).also { super.dispatchTouchEvent(it); it.recycle() }
+                        }
+                        if (scrolling) {
+                            scrollByClamped((lastY - ev.y).toInt())
+                            lastY = ev.y
+                            return true
+                        }
                     } else {
                         moveDrag(d, ev.x, ev.y)
                         return true
@@ -852,6 +996,10 @@ class TtBrowser(private val live: TtLiveController) {
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     removeCallbacks(startDrag)
+                    if (scrolling) {
+                        scrolling = false
+                        return true
+                    }
                     val d = dragged
                     if (d != null) {
                         drop(d)
@@ -914,6 +1062,11 @@ class TtBrowser(private val live: TtLiveController) {
          */
         private fun choose() {
             val n = childCount.coerceAtLeast(1)
+            if (fixedCols > 0) {
+                cols = fixedCols
+                rows = (n + cols - 1) / cols
+                return
+            }
             rows = minOf(GRID_ROWS, n)
             cols = (n + rows - 1) / rows
         }
@@ -926,7 +1079,9 @@ class TtBrowser(private val live: TtLiveController) {
             val ih = h - paddingTop - paddingBottom
             choose()
             val cw = iw / cols
-            cellH = minOf(ih / rows, maxImagePx + labelPx)
+            cellH = if (fixedCols > 0) minOf(cw, maxImagePx) + labelPx else minOf(ih / rows, maxImagePx + labelPx)
+            maxScroll = if (fixedCols > 0) (rows * cellH - ih).coerceAtLeast(0) else 0
+            if (scrollY > maxScroll) scrollTo(0, maxScroll)
             for (i in 0 until childCount) {
                 getChildAt(i).measure(MeasureSpec.makeMeasureSpec(cw, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(cellH, MeasureSpec.EXACTLY))
             }
@@ -937,8 +1092,8 @@ class TtBrowser(private val live: TtLiveController) {
             val ih = height - paddingTop - paddingBottom
             val cw = iw / cols
             val ch = cellH
-            // Raster senkrecht mittig, wenn die Kacheln kleiner als die Fläche sind
-            val top = (ih - ch * rows) / 2
+            // Raster senkrecht mittig, wenn die Kacheln kleiner als die Fläche sind (feste Spalten: oben)
+            val top = if (fixedCols > 0) 0 else (ih - ch * rows) / 2
             for (i in 0 until childCount) {
                 val row = i / cols
                 val col = i % cols
@@ -1001,7 +1156,7 @@ class TtBrowser(private val live: TtLiveController) {
                 live.safe("Liste Knopf") {
                     when (stack.lastOrNull()?.kind) {
                         Kind.CHANNELS -> showTags()
-                        Kind.LIBRARY -> onSearch()
+                        Kind.LIBRARY, Kind.RADIO, Kind.RADIO_HOME -> onSearch()
                         else -> Unit
                     }
                 }

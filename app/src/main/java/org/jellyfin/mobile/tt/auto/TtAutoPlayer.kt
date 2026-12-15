@@ -150,6 +150,66 @@ class TtAutoPlayer(context: Context) : KoinComponent {
     private var vlcPaused = false
     private val vlcDirect: Boolean get() = web == null && direct != null && !vodPlaying
 
+    // laufender Titel eines Radiosenders (ICY) für die Mediensitzung
+    private var radioTitle: String? = null
+
+    /** Radio: neuen Titel an die Mediensitzung melden. */
+    fun setRadioTitle(title: String?) {
+        if (title == radioTitle) return
+        radioTitle = title
+        if (session != null) sessionPlayer.notifyWebState()
+    }
+
+    // Radio läuft (ExoPlayer, [direct]); Bild der Medienkarte (JPEG); Zeitpunkt der Pause
+    private var radioMode = false
+    private var radioArt: ByteArray? = null
+    private var radioPausedAt = 0L
+
+    /** Radiosender über ExoPlayer abspielen (Titel-Infos per ICY). */
+    fun playRadio(channel: TtM3uChannel) {
+        playDirectDrm(channel, TtVodStream(channel.url))
+        radioMode = true
+        radioTitle = null
+        radioArt = null
+        radioPausedAt = 0
+        sessionPlayer.notifyWebState()
+    }
+
+    /** Radio: Bild für die Medienkarte (Cover des Titels bzw. Senderlogo). */
+    fun setRadioArt(bitmap: android.graphics.Bitmap?) {
+        if (!radioMode) return
+        radioArt = bitmap?.let { b ->
+            val scale = minOf(1f, 512f / maxOf(b.width, b.height))
+            val scaled = if (scale < 1f) android.graphics.Bitmap.createScaledBitmap(b, (b.width * scale).toInt(), (b.height * scale).toInt(), true) else b
+            java.io.ByteArrayOutputStream().also { scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, it) }.toByteArray()
+        }
+        if (session != null) sessionPlayer.notifyWebState()
+    }
+
+    /** Radio: Pause/Weiter (Bedienleiste); true = Radio war aktiv. */
+    fun toggleRadioPause(): Boolean {
+        if (!radioMode || direct == null) return false
+        if (player.playWhenReady) {
+            player.pause()
+            radioPausedAt = System.currentTimeMillis()
+        } else {
+            radioResume()
+        }
+        sessionPlayer.notifyWebState()
+        return true
+    }
+
+    // nach einer Pause wieder live: Stream neu öffnen statt den alten Puffer abzuspielen
+    private fun radioResume() {
+        if (radioPausedAt > 0 && System.currentTimeMillis() - radioPausedAt > RADIO_RELIVE_MS) {
+            player.stop()
+            player.prepare()
+        }
+        radioPausedAt = 0
+        requestFocus()
+        player.play()
+    }
+
     /** Pause/Weiter für den gerade laufenden VLC-Sender (Pause-Knopf der Bedienleiste). */
     fun toggleDirectPause(): Boolean {
         if (!vlcDirect) return false
@@ -226,6 +286,7 @@ class TtAutoPlayer(context: Context) : KoinComponent {
             when {
                 web != null -> { webPlaying = true; web?.play(); notifyWebState() }
                 vlcDirect -> { vlcPaused = false; vlc.resume(); notifyWebState() }
+                radioMode -> radioResume()
                 else -> super.play()
             }
         }
@@ -235,6 +296,7 @@ class TtAutoPlayer(context: Context) : KoinComponent {
             when {
                 web != null -> { webPlaying = false; web?.pause(); notifyWebState() }
                 vlcDirect -> { vlcPaused = true; vlc.pause(); notifyWebState() }
+                radioMode -> { radioPausedAt = System.currentTimeMillis(); super.pause() }
                 else -> super.pause()
             }
         }
@@ -252,8 +314,17 @@ class TtAutoPlayer(context: Context) : KoinComponent {
             if (web != null) super.getCurrentMediaItem() ?: MediaItem.Builder().setMediaId("tt-web").setMediaMetadata(getMediaMetadata()).build()
             else super.getCurrentMediaItem()
 
-        override fun getMediaMetadata(): MediaMetadata =
-            if (vlcActive) MediaMetadata.Builder().setTitle(web?.title ?: direct?.name).build() else super.getMediaMetadata()
+        override fun getMediaMetadata(): MediaMetadata = when {
+            vlcActive -> MediaMetadata.Builder().setTitle(web?.title ?: direct?.name).build()
+            // Radio: laufender Titel + Sender, Cover/Logo als Bild (Medienkarte von Android Auto, Sperrbildschirm)
+            direct != null && radioMode -> MediaMetadata.Builder()
+                .setTitle(radioTitle ?: direct?.name)
+                .setArtist(if (radioTitle != null) direct?.name else "Radio")
+                .setStation(direct?.name)
+                .apply { radioArt?.let { setArtworkData(it, MediaMetadata.PICTURE_TYPE_FRONT_COVER) } }
+                .build()
+            else -> super.getMediaMetadata()
+        }
 
         override fun seekToNext() = web?.seekBy(10) ?: onSkip(1)
         override fun seekToNextMediaItem() = web?.seekBy(10) ?: onSkip(1)
@@ -714,6 +785,8 @@ class TtAutoPlayer(context: Context) : KoinComponent {
 
     /** Wiedergabe beenden und beim Server melden (Transkodierung/Live-Stream werden freigegeben). */
     fun stop() {
+        radioMode = false
+        radioArt = null
         stallJob?.cancel()
         closeSession()
         if (direct != null) {
@@ -773,6 +846,7 @@ class TtAutoPlayer(context: Context) : KoinComponent {
     }
 
     private companion object {
+        const val RADIO_RELIVE_MS = 5_000L
         const val PROGRESS_MS = 10_000L
         const val STALL_MS = 20_000L
         const val DUCK_VOLUME = 0.3f
