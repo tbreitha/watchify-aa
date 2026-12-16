@@ -46,6 +46,11 @@
         <package android:name="live.mehiz.mpvkt" />
     </queries>
 
+    <!-- Tuner-Tags: Radio-Favoriten an Musify übergeben (nur Apps mit demselben Signierschlüssel) -->
+    <permission
+        android:name="de.koweco.permission.RADIO_EXPORT"
+        android:protectionLevel="signature" />
+
     <application
         android:name=".JellyfinApplication"
         android:allowBackup="true"
@@ -139,54 +144,6 @@
             </intent-filter>
         </service>
         <!-- Tuner-Tags: YouTube-Anmeldung (Cookies gelten auch für YouTube im Auto) -->
-        <!-- Tuner-Tags: Radio auf Handy/Tablet (eigener Eintrag im App-Menü), Mediensitzung und Widget -->
-        <activity
-            android:name="org.jellyfin.mobile.tt.radio.TtRadioActivity"
-            android:exported="true"
-            android:icon="@mipmap/ic_launcher"
-            android:label="@string/tt_radio_name"
-            android:launchMode="singleTop"
-            android:taskAffinity="org.jellyfin.mobile.tt.radio"
-            android:theme="@style/Theme.AppCompat.DayNight.NoActionBar">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity>
-        <service
-            android:name="org.jellyfin.mobile.tt.radio.TtRadioService"
-            android:exported="false"
-            android:foregroundServiceType="mediaPlayback">
-            <intent-filter>
-                <action android:name="androidx.media3.session.MediaSessionService" />
-            </intent-filter>
-        </service>
-        <receiver
-            android:name="org.jellyfin.mobile.tt.radio.TtRadioWidget"
-            android:exported="false"
-            android:label="@string/tt_radio_name">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-            </intent-filter>
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/tt_radio_widget_info" />
-        </receiver>
-        <!-- Tuner-Tags: Radiosender per Link als Favoriten (watchify://radio/add?uuids=…) -->
-        <activity
-            android:name="org.jellyfin.mobile.tt.auto.TtRadioLinkActivity"
-            android:exported="true"
-            android:excludeFromRecents="true"
-            android:noHistory="true"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar">
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="watchify" android:host="radio" android:path="/add" />
-                <data android:scheme="watchify" android:host="radio" android:path="/set" />
-            </intent-filter>
-        </activity>
         <activity
             android:name="org.jellyfin.mobile.tt.auto.TtTileOrderActivity"
             android:exported="false"
@@ -253,5 +210,10 @@
 
         <!-- Temporarily opt-out of new Android 16 behavior to allow setRequestedOrientation() calls -->
         <property android:name="android.window.PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY" android:value="true" />
+        <provider
+            android:name="org.jellyfin.mobile.tt.auto.TtRadioExport"
+            android:authorities="${applicationId}.radioexport"
+            android:exported="true"
+            android:readPermission="de.koweco.permission.RADIO_EXPORT" />
     </application>
 </manifest>

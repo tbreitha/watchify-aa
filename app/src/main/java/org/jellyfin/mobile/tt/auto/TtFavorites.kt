@@ -86,27 +86,16 @@ object TtFavorites {
         write(context, KEY_FAVORITES, favorites(context).filter { it.key !in keys })
     }
 
-    /** Radio-Favoriten ersetzen (Reihenfolge wie [radio]); übrige Favoriten bleiben, wie sie sind. */
-    fun setRadio(context: Context, radio: List<TtFav>, isRadio: (TtFav) -> Boolean) {
-        val others = favorites(context).filterNot(isRadio)
-        write(context, KEY_FAVORITES, others + radio.distinctBy { it.key })
-    }
-
-    /** Favorit mit Schlüssel [oldKey] an seiner Stelle durch [fav] ersetzen; false = nicht gefunden. */
-    fun replace(context: Context, oldKey: String, fav: TtFav): Boolean {
-        val list = favorites(context).toMutableList()
-        val i = list.indexOfFirst { it.key == oldKey }
-        if (i < 0) return false
-        list[i] = fav
-        write(context, KEY_FAVORITES, list.distinctBy { it.key })
-        return true
-    }
-
     fun move(context: Context, from: Int, to: Int) {
         val list = favorites(context).toMutableList()
         if (from !in list.indices || to !in list.indices) return
         list.add(to, list.removeAt(from))
         write(context, KEY_FAVORITES, list)
+    }
+
+    /** Einträge aus „Zuletzt gesehen“ entfernen. */
+    fun removeRecent(context: Context, predicate: (TtFav) -> Boolean) {
+        write(context, KEY_RECENT, recent(context).filterNot(predicate))
     }
 
     /** Gesehenen Sender vorne in „Zuletzt gesehen“ eintragen. */

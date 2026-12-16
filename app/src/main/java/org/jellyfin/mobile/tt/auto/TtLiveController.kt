@@ -133,24 +133,14 @@ class TtLiveController(private val context: Context, private val where: String) 
         autoPlayer.onPlaying = { playingNow() }
         autoPlayer.onVoice = { query -> playByVoice(query) }
         // Lenkradtasten / Titel vor-zurück am Autoradio schalten Sender um (bei YouTube nicht)
-        // Radio: Weiter/Zurück (Lenkrad, Medienkarte von Android Auto) wechselt durch die Radio-Favoriten
-        autoPlayer.onSkip = { step -> if (!youtubeActive && !onSteering(if (step > 0) "next" else "prev")) { if (!zapRadioFavorite(step)) zap(step) } }
-        // Mitte/Play-Pause öffnet bei TV die Senderliste; beim Radio ist es echtes Pause/Play (Medienkarte, Benachrichtigung)
-        autoPlayer.onCenter = { !youtubeActive && !mediaActive && !stopped && !radioActive && onSteering("ok") }
+        autoPlayer.onSkip = { step -> if (!youtubeActive && !onSteering(if (step > 0) "next" else "prev")) zap(step) }
+        autoPlayer.onCenter = { !youtubeActive && !mediaActive && !stopped && onSteering("ok") }
         // M3U-Sender laufen über VLC: Bildfläche, Ladeanzeige, Bildformat, Fehler
         autoPlayer.onVlcActive = { on -> renderer.setExternalVideo(if (on) { t -> autoPlayer.vlc.setView(t) } else null) }
         autoPlayer.vlc.onFirstFrame = { renderer.hideLoading() }
         autoPlayer.vlc.onAspect = { renderer.setVideoAspect(it) }
         autoPlayer.vlc.onError = { text -> playbackFailed(text) }
         autoPlayer.vlc.onPlaying = { playingNow() }
-        // Radio: neuer Titel -> Listen (Untertitel des laufenden Senders) und Mediensitzung aktualisieren
-        renderer.onRadioTitle = { title ->
-            radioTitle = title
-            autoPlayer.setRadioTitle(title)
-            browser.refreshCurrent()
-        }
-        // Radio: Cover bzw. Senderlogo als Bild der Medienkarte (Startbildschirm von Android Auto)
-        renderer.onRadioArt = { bitmap -> autoPlayer.setRadioArt(bitmap) }
         alive.add(this)
         registerNetwork()
         // Mediathek: nach dem Ende automatisch das Nächste aus der Warteschlange
@@ -345,113 +335,6 @@ class TtLiveController(private val context: Context, private val where: String) 
     private var m3uChannels: List<TtM3uChannel> = emptyList()
     private var m3uName = ""
 
-    /** Läuft gerade ein Radiosender? */
-    val radioActive: Boolean get() = !stopped && !youtubeActive && TtRadio.isRadio(context, autoPlayer.direct?.url)
-
-    /** Laufender Titel des Radiosenders („Interpret - Titel“), null = keiner bekannt. */
-    var radioTitle: String? = null
-        private set
-
-    /** Radio: zum nächsten/vorigen Radio-Favoriten; false = kein Radio bzw. keine Favoriten (dann normal umschalten). */
-    fun zapRadioFavorite(step: Int): Boolean {
-        if (!radioActive) return false
-        val favs = TtRadio.favorites(context)
-        if (favs.isEmpty()) return false
-        val url = autoPlayer.direct?.url
-        val i = favs.indexOfFirst { it.url == url }
-        if (i >= 0 && favs.size == 1) return true
-        val next = if (i < 0) (if (step > 0) 0 else favs.size - 1) else (i + step).mod(favs.size)
-        playFav(favs[next], favs, TtRadio.FAV_LIST)
-        return true
-    }
-
-    private val stationTiles = HashMap<String, Bitmap>()
-
-    /** Logos von Radiosendern laden – mit Ersatzsuche, wenn das Logo aus der Datenbank fehlt oder kaputt ist. */
-    fun loadRadioLogos(urls: List<String>, onLoaded: () -> Unit) {
-        val missing = urls.filter { it !in m3uLogos }
-        if (missing.isEmpty()) return
-        scope.launch {
-            val loader = SingletonImageLoader.get(context)
-            for (u in missing) {
-                val logo = TtRadio.workingLogo(context, u) ?: continue
-                val image = runCatching { loader.execute(ImageRequest.Builder(context).data(logo).allowHardware(false).build()).image }.getOrNull() ?: continue
-                m3uLogos[u] = TtRadio.trimWhiteMargin(image.toBitmap())
-                stationTiles.remove(u)
-                onLoaded()
-            }
-        }
-    }
-
-    /**
-     * Senderlogo als große Kachel (Radio-Startseite): Logo auf abgerundeter Fläche – hell, außer das Logo ist selbst
-     * fast weiß (dann dunkel), damit es sichtbar bleibt.
-     */
-    fun stationTile(key: String, logo: Bitmap): Bitmap = stationTiles.getOrPut(key) {
-        val size = TILE_PX
-        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        val canvas = android.graphics.Canvas(bitmap)
-        val radius = size * 0.22f
-        val ratio = logo.width.toFloat() / logo.height
-        val square = ratio in 0.85f..1.18f && !hasTransparency(logo)
-        if (square) {
-            // quadratisches Logo mit eigenem Hintergrund: Kachel komplett füllen (abgerundet zugeschnitten)
-            val shader = android.graphics.BitmapShader(logo, android.graphics.Shader.TileMode.CLAMP, android.graphics.Shader.TileMode.CLAMP)
-            val scale = maxOf(size.toFloat() / logo.width, size.toFloat() / logo.height)
-            shader.setLocalMatrix(android.graphics.Matrix().apply {
-                setScale(scale, scale)
-                postTranslate((size - logo.width * scale) / 2, (size - logo.height * scale) / 2)
-            })
-            val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG).apply { this.shader = shader }
-            canvas.drawRoundRect(0f, 0f, size.toFloat(), size.toFloat(), radius, radius, p)
-            return@getOrPut bitmap
-        }
-        // breites/freigestelltes Logo: auf heller (bei weißem Logo dunkler) Fläche einpassen
-        val light = isLight(logo)
-        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            color = if (light) android.graphics.Color.rgb(0x1F, 0x29, 0x37) else android.graphics.Color.WHITE
-        }
-        canvas.drawRoundRect(0f, 0f, size.toFloat(), size.toFloat(), radius, radius, paint)
-        val inset = size * 0.08f
-        val box = size - 2 * inset
-        val scale = minOf(box / logo.width, box / logo.height)
-        val w = logo.width * scale
-        val h = logo.height * scale
-        val dst = android.graphics.RectF((size - w) / 2, (size - h) / 2, (size + w) / 2, (size + h) / 2)
-        canvas.drawBitmap(logo, null, dst, android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
-        bitmap
-    }
-
-    /** Hat das Logo durchsichtige Ecken (freigestellt) – dann nicht randvoll zuschneiden. */
-    private fun hasTransparency(b: Bitmap): Boolean {
-        if (!b.hasAlpha()) return false
-        val pts = listOf(0 to 0, b.width - 1 to 0, 0 to b.height - 1, b.width - 1 to b.height - 1, b.width / 2 to 0, 0 to b.height / 2)
-        return pts.count { (x, y) -> android.graphics.Color.alpha(b.getPixel(x, y)) < 200 } >= 3
-    }
-
-    /** Sind die sichtbaren Pixel des Logos überwiegend sehr hell (weißes Logo auf transparent)? */
-    private fun isLight(b: Bitmap): Boolean {
-        val small = Bitmap.createScaledBitmap(b, 24, 24, true)
-        var sum = 0.0
-        var n = 0
-        for (x in 0 until 24) for (y in 0 until 24) {
-            val c = small.getPixel(x, y)
-            if (android.graphics.Color.alpha(c) < 128) continue
-            sum += 0.299 * android.graphics.Color.red(c) + 0.587 * android.graphics.Color.green(c) + 0.114 * android.graphics.Color.blue(c)
-            n++
-        }
-        // ganz deckendes Logo (eigener Hintergrund): nie dunkel hinterlegen
-        return n in 1 until 24 * 24 * 9 / 10 && sum / n > 225
-    }
-
-    /** Radiosender laden (Suche, Beliebt, Genre); null = Datenbank nicht erreichbar. */
-    fun loadRadio(load: suspend () -> List<TtRadio.Station>, onLoaded: (List<TtRadio.Station>?) -> Unit) {
-        scope.launch {
-            val result = runCatching { load() }.onFailure { Timber.w(it, "Radio") }.getOrNull()
-            onLoaded(result)
-        }
-    }
-
     /** Läuft gerade ein M3U-Sender: Name seiner Liste, die Liste und der Sender (für die Listen-Taste). */
     val playingM3u: Triple<String, List<TtM3uChannel>, TtM3uChannel>?
         get() = autoPlayer.direct?.takeIf { !stopped && m3uChannels.isNotEmpty() }?.let { Triple(m3uName, m3uChannels, it) }
@@ -466,13 +349,11 @@ class TtLiveController(private val context: Context, private val where: String) 
         if (missing.isEmpty()) return
         scope.launch {
             val loader = SingletonImageLoader.get(context)
-            // nach und nach anzeigen (Radio: viele Logos auf langsamen Seiten – nicht auf das letzte warten)
-            missing.forEachIndexed { i, c ->
+            for (c in missing) {
                 val image = runCatching {
                     loader.execute(ImageRequest.Builder(context).data(c.logo).allowHardware(false).build()).image
-                }.getOrNull()
-                if (image != null) m3uLogos[c.url] = image.toBitmap()
-                if (i % 8 == 7) onLoaded()
+                }.getOrNull() ?: continue
+                m3uLogos[c.url] = image.toBitmap()
             }
             onLoaded()
         }
@@ -587,8 +468,7 @@ class TtLiveController(private val context: Context, private val where: String) 
         directRequested = channel.url
         // aus den Favoriten gestartet: im Verlauf die eigentliche Liste des Senders merken, nicht „Favoriten“
         val origin = favOrigins[channel.url]?.takeIf { listName == favGroup } ?: listName
-        // „Zuletzt gesehen“ nur für Fernsehen, Radiosender nicht
-        if (!TtRadio.isRadio(context, channel.url)) TtFavorites.played(context, channel.asFav(origin))
+        TtFavorites.played(context, channel.asFav(origin))
         if (youtubeActive) {
             youtubeActive = false
             autoPlayer.endWeb()
@@ -602,22 +482,6 @@ class TtLiveController(private val context: Context, private val where: String) 
         active = this
         m3uChannels = channels
         m3uName = listName
-        // Radio: über ExoPlayer (Titel-Infos per ICY), Radio-OSD statt Bild; Fahrt-Sperre betrifft nur Bild -> Ton bleibt
-        TtRadio.station(context, channel.url)?.let { station ->
-            radioTitle = null
-            renderer.setVideoHidden(false)
-            renderer.setMessage(null)
-            renderer.setRadio(station, origin, isFavorite(channel.asFav(origin)))
-            autoPlayer.playRadio(channel)
-            // Logo kaputt/fehlt: Ersatz suchen und nachreichen
-            if (!station.logoChecked) scope.launch {
-                val logo = TtRadio.workingLogo(context, channel.url)
-                if (logo != null && logo != station.logo && autoPlayer.direct?.url == channel.url) renderer.setRadioLogo(logo)
-            }
-            scope.launch { TtRadio.click(station) }
-            onChanged()
-            return
-        }
         renderer.setVideoHidden(moving)
         renderer.setMessage(if (moving) movingMessage else null)
         val (now, next) = m3uNowNext(channel)
@@ -779,14 +643,12 @@ class TtLiveController(private val context: Context, private val where: String) 
     /** Laufenden Sender zu den Favoriten bzw. heraus. */
     fun toggleFavorite(fav: TtFav) {
         val now = TtFavorites.toggle(context, fav)
-        if (fav.isM3u && fav.url == autoPlayer.direct?.url) renderer.setRadioFavorite(now)
         renderer.flash(if (now) "★ ${fav.name} ist jetzt Favorit" else "${fav.name} aus den Favoriten entfernt")
     }
 
     // ohne Jellyfin-Server nur M3U-Sender (Jellyfin-Sender ließen sich nicht abspielen)
     fun favorites(): List<TtFav> = TtFavorites.favorites(context).filter { serverOnline || it.isM3u }
-    // nur Fernsehen (ältere Einträge mit Radiosendern werden ausgeblendet)
-    fun recent(): List<TtFav> = TtFavorites.recent(context).filter { (serverOnline || it.isM3u) && !(it.isM3u && TtRadio.isRadio(context, it.url)) }
+    fun recent(): List<TtFav> = TtFavorites.recent(context).filter { serverOnline || it.isM3u }
 
     /** Jellyfin-Sender zu Favoriten/Verlauf laden (laufende Sendung, Logo). */
     fun loadFavChannels(favs: List<TtFav>, onLoaded: (Map<UUID, BaseItemDto>) -> Unit) {
@@ -1090,7 +952,7 @@ class TtLiveController(private val context: Context, private val where: String) 
 
     fun togglePause() {
         if (youtubeActive) return youtube.togglePlay()
-        if (autoPlayer.toggleDirectPause() || autoPlayer.toggleRadioPause()) return onChanged()
+        if (autoPlayer.toggleDirectPause()) return onChanged()
         val p = autoPlayer.player
         if (takenOver != null || takenOverMedia != null) return resume()
         p.playWhenReady = !p.playWhenReady
@@ -1438,7 +1300,7 @@ class TtLiveController(private val context: Context, private val where: String) 
         moving = nowMoving
         movingMessage = message
         // Musik: Cover darf bleiben, nur Bewegtbild wird verdeckt
-        val audio = youtubeActive.not() && (mediaIsAudio || radioActive)
+        val audio = youtubeActive.not() && mediaIsAudio
         renderer.setVideoHidden(nowMoving && !audio)
         renderer.setMessage(if (nowMoving && !audio) message else null)
         onChanged()

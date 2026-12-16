@@ -27,6 +27,9 @@ class JellyfinApplication : Application() {
             }
         }
 
+        // Tuner-Tags: Radio ist jetzt die eigene App Musify – Radio-Favoriten einmalig aus Watchify herausnehmen
+        runCatching { org.jellyfin.mobile.tt.auto.TtRadioExport.migrate(this) }.onFailure { Timber.w(it, "Radio-Übergabe") }
+
         startKoin {
             androidContext(this@JellyfinApplication)
             fragmentFactory()

@@ -264,14 +264,6 @@ class SettingsFragment : Fragment(), BackPressInterceptor {
                 false
             }
         }
-        pref("pref_tt_radio") {
-            title = "Radio"
-            summary = "Internetradio auf Handy und Tablet – Favoriten, Suche, Lyrics. Auch als eigenes Symbol „Watchify Radio“ und als Widget."
-            onClick {
-                startActivity(Intent(requireContext(), org.jellyfin.mobile.tt.radio.TtRadioActivity::class.java))
-                false
-            }
-        }
         pref(PREF_TT_M3U_LISTS) {
             title = "TV-Listen (M3U)"
             summary = "Listen mit Name und Adresse anlegen – im Auto unter „TV-Listen (M3U)“, spielen direkt ohne Jellyfin-Server."
