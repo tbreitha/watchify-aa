@@ -30,6 +30,8 @@ sealed class TtNode(val title: String) {
     class All(val parentId: UUID, val kind: BaseItemKind, name: String) : TtNode(name)
     class Letter(val parentId: UUID, val kind: BaseItemKind, val letter: Char) : TtNode(if (letter == '#') "0–9 …" else letter.toString())
     class Folder(val item: BaseItemDto) : TtNode(item.name.orEmpty())
+    /** Musik wie auf dem NAS: Ordner → Unterordner → Lieder (auch Künstler-/Albumordner als reine Ordner). */
+    class NasFolder(val item: BaseItemDto) : TtNode(item.name.orEmpty())
     class Search(val query: String) : TtNode("„$query“")
     class ResumeChoice(val item: BaseItemDto, val queue: List<BaseItemDto>) : TtNode(item.name.orEmpty())
 
@@ -100,6 +102,7 @@ class TtLibrary(private val api: ApiClient, private val userId: UUID) {
                     nameLessThan = if (node.letter == '#') "A" else null, limit = 500).content.items,
             )
             is TtNode.Folder -> folder(node.item)
+            is TtNode.NasFolder -> nasFolder(node.item)
             is TtNode.Search -> items(
                 api.itemsApi.getItems(userId = userId, searchTerm = node.query, includeItemTypes = types, recursive = true,
                     imageTypeLimit = 1, enableImageTypes = listOf(ImageType.PRIMARY), limit = 60).content.items,
@@ -147,6 +150,7 @@ class TtLibrary(private val api: ApiClient, private val userId: UUID) {
                 recursive = true, sortBy = listOf(ItemSortBy.RANDOM), limit = 100).content.items
             listOfNotNull(
                 shuffle.firstOrNull()?.let { TtEntry("Zufallsmix", "${shuffle.size} zufällige Titel", play = it, queue = shuffle) },
+                TtEntry("Verzeichnisse", "wie auf dem NAS", open = TtNode.NasFolder(view)),
                 TtEntry("Neue Alben", open = TtNode.Latest(view.id, BaseItemKind.AUDIO, "Neue Alben")),
                 TtEntry("Alben A–Z", open = TtNode.Letters(view.id, BaseItemKind.MUSIC_ALBUM, "Alben A–Z")),
                 TtEntry("Interpreten A–Z", open = TtNode.Letters(view.id, BaseItemKind.MUSIC_ARTIST, "Interpreten A–Z")),
@@ -185,6 +189,20 @@ class TtLibrary(private val api: ApiClient, private val userId: UUID) {
             api.itemsApi.getItems(userId = userId, parentId = item.id, sortBy = listOf(ItemSortBy.IS_FOLDER, ItemSortBy.SORT_NAME),
                 imageTypeLimit = 1, enableImageTypes = listOf(ImageType.PRIMARY), limit = 500).content.items,
         )
+    }
+
+    private suspend fun nasFolder(item: BaseItemDto): List<TtEntry> {
+        val list = api.itemsApi.getItems(userId = userId, parentId = item.id, recursive = false,
+            sortBy = listOf(ItemSortBy.IS_FOLDER, ItemSortBy.SORT_NAME), imageTypeLimit = 1,
+            enableImageTypes = listOf(ImageType.PRIMARY), limit = 1000).content.items
+        val folders = list.filter { it.isFolder == true }
+        val files = list.filter { it.isFolder != true }
+        val tracks = files.filter { isPlayable(it) }
+        return buildList {
+            if (tracks.size > 1) add(TtEntry("Ordner abspielen", "${tracks.size} Titel", play = tracks.first(), queue = tracks))
+            folders.forEach { f -> add(TtEntry(f.name.orEmpty(), f.childCount?.let { "$it Einträge" }, f.id, image(f), open = TtNode.NasFolder(f))) }
+            addAll(items(files))
+        }
     }
 
     /** Elemente als Einträge: Ordner öffnen, Abspielbares spielen (Warteschlange = die ganze Liste ab hier). */
