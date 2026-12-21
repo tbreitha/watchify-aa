@@ -273,7 +273,7 @@ class TtAutoPlayer(context: Context) : KoinComponent {
     }
 
     /** Sprachbefehl mit Suchbegriff („Hey Google, spiele ZDF auf Jellyfin AA“). */
-    var onVoice: (String) -> Unit = {}
+    var onVoice: (String, android.os.Bundle?) -> Unit = { _, _ -> }
 
     private val sessionCallback = object : MediaSession.Callback {
         override fun onAddMediaItems(
@@ -281,10 +281,11 @@ class TtAutoPlayer(context: Context) : KoinComponent {
             controller: MediaSession.ControllerInfo,
             mediaItems: MutableList<MediaItem>,
         ): com.google.common.util.concurrent.ListenableFuture<MutableList<MediaItem>> {
-            val query = mediaItems.firstNotNullOfOrNull { it.requestMetadata.searchQuery?.takeIf(String::isNotBlank) }
+            val request = mediaItems.firstOrNull { !it.requestMetadata.searchQuery.isNullOrBlank() }?.requestMetadata
+            val query = request?.searchQuery
             if (query != null) {
                 Timber.i("Sprachbefehl: %s", query)
-                scope.launch { onVoice(query) }
+                scope.launch { onVoice(query, request.extras) }
             }
             return com.google.common.util.concurrent.Futures.immediateFuture(mutableListOf())
         }

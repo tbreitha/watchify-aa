@@ -131,7 +131,7 @@ class TtLiveController(private val context: Context, private val where: String) 
         renderer.onSwipe = { zap(it) }
         autoPlayer.onError = { code -> playbackFailed(code) }
         autoPlayer.onPlaying = { playingNow() }
-        autoPlayer.onVoice = { query -> playByVoice(query) }
+        autoPlayer.onVoice = { query, extras -> playByVoice(query, extras) }
         // Lenkradtasten / Titel vor-zurück am Autoradio schalten Sender um (bei YouTube nicht)
         autoPlayer.onSkip = { step -> if (!youtubeActive && !onSteering(if (step > 0) "next" else "prev")) zap(step) }
         autoPlayer.onCenter = { !youtubeActive && !mediaActive && !stopped && onSteering("ok") }
@@ -739,12 +739,12 @@ class TtLiveController(private val context: Context, private val where: String) 
     // ---------- Sprachbefehle ----------
 
     /** „Hey Google, spiele ZDF auf Jellyfin AA“ an die laufende Live-TV-Sitzung: Sender suchen und starten. */
-    fun playByVoice(query: String) {
-        scope.launch { playVoice(query, minScore = 1, reportMiss = true) }
+    fun playByVoice(query: String, extras: android.os.Bundle? = null) {
+        scope.launch { playVoice(query, minScore = 1, reportMiss = true, extras = extras) }
     }
 
     /** Passenden Sender suchen (Jellyfin, aktuelle M3U-Liste, Favoriten, zuletzt gesehen) und starten; false = keiner. */
-    suspend fun playVoice(query: String, minScore: Int, reportMiss: Boolean): Boolean {
+    suspend fun playVoice(query: String, minScore: Int, reportMiss: Boolean, extras: android.os.Bundle? = null): Boolean {
         val t = tv
         val jellyfin = if (t != null) runCatching { t.channels() + t.allChannels() }.getOrDefault(emptyList()).distinctBy { it.id } else emptyList()
         // eingebaute Listen immer dabei (Pluto TV, Samsung TV Plus, Rakuten TV – auch ohne Eintrag in den TV-Listen);
@@ -764,7 +764,7 @@ class TtLiveController(private val context: Context, private val where: String) 
             m3u.map { (c, list) -> TtVoice.Candidate(c.name, c.name, null, c to list) }
         // eindeutiger Sender zuerst; sonst Film/Serie aus der Mediathek; sonst (eigene Sitzung) auch ein schwacher Sendertreffer
         val strong = TtVoice.best(query, candidates, maxOf(minScore, VOICE_MIN_SCORE))
-        if (strong == null && playVoiceMedia(query, VOICE_MEDIA_MIN_SCORE)) return true
+        if (strong == null && playVoiceMedia(query, VOICE_MEDIA_MIN_SCORE, extras)) return true
         when (val hit = (strong ?: TtVoice.best(query, candidates, minScore))?.value) {
             is BaseItemDto -> {
                 browser.close()
@@ -784,7 +784,7 @@ class TtLiveController(private val context: Context, private val where: String) 
                 }
             }
             else -> {
-                if (reportMiss) renderer.flash("„$query“ – keinen passenden Sender, Film oder Serie gefunden")
+                if (reportMiss) renderer.flash("„$query“ – keinen passenden Sender, Film, Serie oder Musik gefunden")
                 return false
             }
         }
@@ -792,19 +792,35 @@ class TtLiveController(private val context: Context, private val where: String) 
     }
 
     /**
-     * Sprachbefehl für die Mediathek: bester Film, beste Serie (nächste ungesehene Folge) oder Folge zum Begriff;
+     * Sprachbefehl für die Mediathek: bester Film, beste Serie (nächste ungesehene Folge), Folge – oder Musik
+     * (Interpret, Titel von Interpret, Album, Playlist; [TtMusicVoice]). Der bessere Treffer gewinnt, bei Gleichstand Video.
      * Filme laufen an der Stelle weiter, an der man aufgehört hat. false = nichts Passendes.
      */
-    private suspend fun playVoiceMedia(query: String, minScore: Int): Boolean {
+    private suspend fun playVoiceMedia(query: String, minScore: Int, extras: android.os.Bundle? = null): Boolean {
         val lib = library ?: return false
         if (!serverOnline) return false
-        val found = runCatching { lib.searchVideos(TtVoice.searchText(query)) }.onFailure { Timber.w(it, "Sprachsuche Mediathek") }
-            .getOrNull().orEmpty()
-        if (found.isEmpty()) return false
-        // Filme und Serien vor einzelnen Folgen (bei gleicher Übereinstimmung)
-        val ordered = found.sortedBy { if (it.type == org.jellyfin.sdk.model.api.BaseItemKind.EPISODE) 1 else 0 }
-        val hit = TtVoice.best(query, ordered.map { TtVoice.Candidate(it.name.orEmpty(), it.name.orEmpty(), null, it) }, minScore)
-            ?.value as? BaseItemDto ?: return false
+        val (video, music) = kotlinx.coroutines.coroutineScope {
+            val v = async {
+                val found = runCatching { lib.searchVideos(TtVoice.searchText(query)) }.onFailure { Timber.w(it, "Sprachsuche Mediathek") }
+                    .getOrNull().orEmpty()
+                // Filme und Serien vor einzelnen Folgen (bei gleicher Übereinstimmung)
+                val ordered = found.sortedBy { if (it.type == org.jellyfin.sdk.model.api.BaseItemKind.EPISODE) 1 else 0 }
+                val candidates = ordered.map { TtVoice.Candidate(it.name.orEmpty(), it.name.orEmpty(), null, it) }
+                TtVoice.best(query, candidates, minScore)?.let { c ->
+                    c.value as BaseItemDto to TtVoice.queries(query).maxOf { q -> TtVoice.score(q, c) }
+                }
+            }
+            val m = async { lib.searchMusic(query, extras) }
+            v.await() to m.await()
+        }
+        if (music != null && (video == null || music.score > video.second)) {
+            Timber.i("Sprachbefehl Musik: %s -> %s", query, music.label)
+            browser.close()
+            playMedia(music.tracks.first(), music.tracks)
+            renderer.flash("▶ ${music.label}")
+            return true
+        }
+        val hit = video?.first ?: return false
         val item = if (hit.type == org.jellyfin.sdk.model.api.BaseItemKind.SERIES) lib.nextEpisode(hit) ?: return false else hit
         val ticks = item.userData?.takeIf { it.played != true }?.playbackPositionTicks ?: 0
         Timber.i("Sprachbefehl Mediathek: %s -> %s", query, item.name)
@@ -1336,10 +1352,10 @@ class TtLiveController(private val context: Context, private val where: String) 
          * Sprachbefehl aus der Medien-App („Hey Google, spiele ZDF auf Jellyfin AA“): ist ein Live-TV-Einstieg offen,
          * dort den passenden Sender starten. false = kein Einstieg offen (dann sucht die Mediathek wie bisher).
          */
-        suspend fun handleVoice(query: String): Boolean = kotlinx.coroutines.withContext(Dispatchers.Main) {
+        suspend fun handleVoice(query: String, extras: android.os.Bundle? = null): Boolean = kotlinx.coroutines.withContext(Dispatchers.Main) {
             val target = active?.takeIf { it in alive } ?: alive.lastOrNull() ?: return@withContext false
-            // nur eindeutige Treffer – sonst war vermutlich Musik gemeint („spiele Beatles“)
-            target.playVoice(query, minScore = VOICE_MIN_SCORE, reportMiss = false)
+            // nur eindeutige Sendertreffer; sonst Film/Serie oder Musik aus der Mediathek (spielt dann im Watchify-Player)
+            target.playVoice(query, minScore = VOICE_MIN_SCORE, reportMiss = false, extras = extras)
         }
 
         private const val VOICE_MIN_SCORE = 70

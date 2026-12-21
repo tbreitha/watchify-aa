@@ -359,6 +359,7 @@ class SessionBrowserCallback(
 
         var expandedItems = mediaItems
         var newStartIndex = startIndex
+        var noResultFor: String? = null
 
         // Modify playlist when a single item is requested
         if (mediaItems.size == 1) {
@@ -375,31 +376,39 @@ class SessionBrowserCallback(
                     val search = firstItem.requestMetadata.searchQuery
                     Timber.d("Search requested $search")
 
-                    // Tuner-Tags: Live TV im Auto offen und der Begriff passt zu einem Sender -> dort umschalten
-                    if (!search.isNullOrBlank() && org.jellyfin.mobile.tt.auto.TtLiveController.handleVoice(search)) {
+                    val voiceExtras = firstItem.requestMetadata.extras
+
+                    // Tuner-Tags: Live TV im Auto offen und der Begriff passt zu einem Sender, Film oder Musik -> dort spielen
+                    if (!search.isNullOrBlank() && org.jellyfin.mobile.tt.auto.TtLiveController.handleVoice(search, voiceExtras)) {
                         return@future MediaSession.MediaItemsWithStartPosition(emptyList(), 0, 0)
                     }
 
-                    val route = if (search.isNullOrEmpty()) LibraryRoute.Suggested
-                    else LibraryRoute.Search(search)
+                    // Tuner-Tags: Musik per Sprache (Interpret, Titel von Interpret, Album, Playlist) als abspielbare Warteschlange
+                    val music = if (search.isNullOrBlank()) null
+                    else org.jellyfin.mobile.tt.auto.TtMusicVoice.find(api, search, voiceExtras)
+                    if (music != null) {
+                        val searchRoute = LibraryRoute.Search(search)
+                        expandedItems = music.tracks.map { LibraryPageElement.baseItem(api, it).toMediaItem(searchRoute) }
+                        newStartIndex = 0
+                    } else {
+                        val route = if (search.isNullOrEmpty()) LibraryRoute.Suggested
+                        else LibraryRoute.Search(search)
 
-                    @Suppress("UNCHECKED_CAST")
-                    expandedItems = (route.page as? LibraryPage<LibraryRoute>)
-                        ?.getContent(route, 0, MAX_PAGE_SIZE)
-                        ?.toMediaItems(route)
-                        .orEmpty()
-
-                    // Android Auto does not support session error reporting
-                    // but Google Play requires feedback on all search requests
-                    // so fallback to random item playback if no search results are found
-                    if (expandedItems.isEmpty()) {
                         @Suppress("UNCHECKED_CAST")
-                        expandedItems = (LibraryRoute.Suggested.page as LibraryPage<LibraryRoute>)
-                            .getContent(LibraryRoute.Suggested, 0, MAX_PAGE_SIZE)
-                            .toMediaItems(route)
-                    }
+                        expandedItems = (route.page as? LibraryPage<LibraryRoute>)
+                            ?.getContent(route, 0, MAX_PAGE_SIZE)
+                            ?.toMediaItems(route)
+                            .orEmpty()
 
-                    newStartIndex = 0
+                        // Tuner-Tags: keine zufälligen Vorschläge mehr bei „nichts gefunden“ – unten kommt eine Meldung
+                        // (Hörbücher aus der Suche sind abspielbar, Ordner-Treffer nicht)
+                        if (!search.isNullOrBlank()) {
+                            expandedItems = expandedItems.filter { it.mediaMetadata.isPlayable == true }
+                            if (expandedItems.isEmpty()) noResultFor = search
+                        }
+
+                        newStartIndex = 0
+                    }
                 }
 
                 // Expand media item to full playlist
@@ -438,7 +447,10 @@ class SessionBrowserCallback(
         if (expandedItems.isEmpty()) {
             mediaSession.sendError(
                 controller,
-                SessionError(SessionError.ERROR_BAD_VALUE, context.getString(R.string.media_service_no_items))
+                SessionError(
+                    SessionError.ERROR_BAD_VALUE,
+                    noResultFor?.let { "Nichts gefunden zu „$it“" } ?: context.getString(R.string.media_service_no_items),
+                ),
             )
         }
         MediaSession.MediaItemsWithStartPosition(expandedItems, newStartIndex, newStartPositionMs)

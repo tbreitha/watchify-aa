@@ -242,6 +242,10 @@ class TtLibrary(private val api: ApiClient, private val userId: UUID) {
             imageTypeLimit = 1, enableImageTypes = listOf(ImageType.PRIMARY)).content.items
     }
 
+    /** Sprachsuche Musik: Interpret, Titel von Interpret, Album oder Playlist als Warteschlange. */
+    suspend fun searchMusic(query: String, extras: android.os.Bundle? = null): TtMusicVoice.Result? =
+        TtMusicVoice.find(api, query, extras, userId)
+
     /** Nächste ungesehene Folge einer Serie (sonst die erste Folge). */
     suspend fun nextEpisode(series: BaseItemDto): BaseItemDto? = withContext(Dispatchers.IO) {
         runCatching {
