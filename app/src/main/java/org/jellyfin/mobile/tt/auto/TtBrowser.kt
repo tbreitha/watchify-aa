@@ -235,7 +235,8 @@ class TtBrowser(private val live: TtLiveController) {
     fun showFavorites() {
         if (stack.lastOrNull()?.kind != Kind.HOME) stack.clear()
         push(Page("Favoriten", Kind.FAV))
-        fillFavs(stack.last(), live.favorites(), "Favoriten", withToggle = true)
+        // Sender läuft in seiner Herkunftsliste (Senderliste und Kanal +/− dort), wie „Zuletzt gesehen“ und Watchify ATV
+        fillFavs(stack.last(), live.favorites(), "Favoriten", withToggle = true, ownList = true)
     }
 
     private fun showRecent() {

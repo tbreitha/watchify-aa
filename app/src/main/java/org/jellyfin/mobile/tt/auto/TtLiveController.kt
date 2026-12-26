@@ -669,8 +669,8 @@ class TtLiveController(private val context: Context, private val where: String) 
     private var directRequested: String? = null
 
     /**
-     * Favorit/Verlaufseintrag abspielen. Favoriten: M3U-Sender schalten mit Kanal +/− innerhalb der Favoriten.
-     * Zuletzt gesehen ([ownList]): der Sender läuft in seiner eigenen Liste (TV-Liste, Kategorie von Pluto TV usw.
+     * Favorit/Verlaufseintrag abspielen. Ohne [ownList]: M3U-Sender schalten mit Kanal +/− innerhalb von [group].
+     * Favoriten und Zuletzt gesehen ([ownList], seit aa.119 beide): der Sender läuft in seiner eigenen Liste (TV-Liste, Kategorie von Pluto TV usw.
      * bzw. Jellyfin-Senderliste) – Senderliste und Kanal +/− wie beim Start aus dieser Liste.
      */
     fun playFav(fav: TtFav, group: List<TtFav>, groupName: String, ownList: Boolean = false) {

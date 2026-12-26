@@ -136,9 +136,9 @@ object TtEpg {
                         subTitle = null
                         desc = null
                     }
-                    "title" -> if (inProgramme && title == null) title = p.nextText()
-                    "sub-title" -> if (inProgramme && subTitle == null) subTitle = p.nextText()
-                    "desc" -> if (inProgramme && desc == null) desc = p.nextText()
+                    "title" -> if (inProgramme && title == null) title = p.nextText().ttEpgText()
+                    "sub-title" -> if (inProgramme && subTitle == null) subTitle = p.nextText().ttEpgText()
+                    "desc" -> if (inProgramme && desc == null) desc = p.nextText().ttEpgText()
                 }
             } else if (event == XmlPullParser.END_TAG && p.name == "programme") {
                 val id = channelId
@@ -189,3 +189,10 @@ object TtEpg {
         }.onFailure { Log.w(LOG_TAG, "EPG-Zwischenspeicher", it) }
     }
 }
+
+/**
+ * EPG-Text bereinigen: manche XMLTV-Quellen (z. B. epgshare01) liefern Zeilenumbrüche als Text „\\n“ statt als echten
+ * Umbruch – sonst stünde „\\n\\n“ mitten im Text (wie Watchify ATV).
+ */
+internal fun String.ttEpgText(): String =
+    replace("\\r\\n", "\n").replace("\\n", "\n").replace("\\t", " ").trim()
